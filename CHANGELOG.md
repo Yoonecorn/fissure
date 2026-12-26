@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.19.1] - 2026-12-26
+
+### Added
+- **Zero-constant one-pass velocity-clock exit balance (`csrc/pair.hpp`, `csrc/api_coarsen.inc`, `src/fissure/_native/{_native,_stats,_core}.py`, `src/fissure/_stats.py`):** Normalizes unequal factor refresh rates inside `leaking()` via per-edge inverse forecast rate `lambda_ij = (d' Q d) / (d' B d)`, reusing the grounded mouth voltage already solved by conjugate gradients on CPU and GPU with zero extra linear solves and zero new statistical constants. Uses a direct low-D path (`d <= 128`), zero-`d x d` 64-column SIMD slabs (`d > 128`), and an exact dual Gram path (`n < d && n <= 8192`) so wide tables (`3,000 x 8,000`: 36.1 s, 1.19 GB; `3,000 x 20,000`: 60.9 s, 1.89 GB, 0.88x faster than v0.19.0) avoid `d x d` memory blowups.
+- **Permanent unit tests (`tests/test_native.py`):** Adds `test_v0191_velocity_clock_unequal_products_and_doubled_signal_parity` (4x6 and 2x50 unequal products -> K=1, doubled 2x50 -> K=2 ARI=1.0, Native CPU == Pure-Python parity, 1 vs 4 thread invariance, rotation/scale/shift/permutation invariance, and Dual `n=240 < d=800` parity) and `test_v0191_nearest_filter_small_d_ubsan_clean`.
+
+### Fixed
+- **Small-dimension null-pointer offset (`csrc/nearest.hpp:472`):** Guards optional `s.partial.data()` pointer arithmetic inside `Filter::visit` when `d <= kDepth`, eliminating the pre-existing UBSan error so end-to-end ASan + UBSan (`-fno-sanitize-recover=all`) passes with zero errors across all execution paths.
+
+### Benchmarks & Verification
+- **Null calibration & power:** Unequal-cardinality multi-column one-hot false splits drop 42/42 to 0/42 (while preserving 12/12 planted doubled-factor positive controls), uneven-rate independent Bernoulli false splits drop 4/18 to 0/18, small-N/D 2-hot sparse `k-of-n` drops 14/30 to 1/30, and 15-seed gene-shuffled mouse cortex count-PCA (`zeisel2015_cortex`) is 0/15 (down from 6/15 last measured in v0.16.0). All published null suites remain 0 false splits (`0/36` k-of-n, `0/24` equal multi-onehot, `0/10` 50D 5k curves, `0/40` CD14, `0/24` FACS Poisson, `0/27` Student-t, `0/27` skewed 20D, `0/5` Swiss roll, `0/12` single one-hot, `0/6` constant-density 5k/35k/80k); heavy-skewed 50D `40k/200k` coordinate-maximum starbursts remain 7/18 (unchanged from v0.19.0).
+- **Accuracy, parity & scaling:** Open-17 mean |log K| improves from 0.3043 to 0.3005 (PBMC 68k K=16 to K=15; composite 0.7904, ARI 0.7664, NMI 0.8062, Macro-F1 0.7987, Rare-F1 0.5736), 9-atlas README suite holds 9/9 bit-exact SHA-256 parity with v0.19.0 (mean ARI 0.5297, NMI 0.7200, Rare-F1 0.5463), exact 3-way CUDA == CPU == Python parity (`1.0000`), `155 passed, 1 skipped` Native L4 and `90 passed, 1 skipped` Pure-Python tests under `-W error::ResourceWarning`. On paired L4 runs, 40M x 50 hard-8 GiB runs in 40.3 s (2.94 GiB peak host VmHWM), while 17-cohort total L4 wall moves modestly from 18.5 s to 19.3 s and peak host VmHWM from 857 MB to 1,009 MB.
+
 ## [0.19.0] - 2026-12-26
 
 ### Added

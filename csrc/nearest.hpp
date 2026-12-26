@@ -469,7 +469,7 @@ class Filter {
         }
         for (u32 left = s.alive[static_cast<std::size_t>(e)]; left; left &= left - 1) {
           const i64 g = __builtin_ctz(left);
-          float* part = s.partial.data() + (e * kGroups + g) * kRows * kRefs;
+          float* part = s.partial.data() ? s.partial.data() + (e * kGroups + g) * kRows * kRefs : nullptr;
           vfloat acc[kRows][2] = {};
           if (h0) {
             for (int r = 0; r < kRows; ++r) {

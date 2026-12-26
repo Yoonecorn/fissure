@@ -720,8 +720,67 @@ def _passage(thinnest, mean, share, passed, count, total):
     return thin * math.exp(gap * (doubt / (1.0 + doubt)))
 
 
-def _mouth(w, energy, own, others):
-    """Resistance of one block to all others, taken together as one conductor without end.
+def _hy_inv_lam(sites, w):
+    """Per-edge inverse velocity-clock rate (d' B d) / (d' Q d) on the site contact graph."""
+    from scipy import sparse as _sp
+    w_csr = w.tocsr()
+    n_s = w_csr.shape[0]
+    if n_s <= 1 or w_csr.nnz == 0 or sites.shape[1] == 0:
+        return _sp.csr_matrix((np.ones(w_csr.nnz, dtype=np.float64), w_csr.indices.copy(), w_csr.indptr.copy()), shape=w_csr.shape)
+    deg = np.asarray(w_csr.sum(axis=1)).ravel().astype(np.float64)
+    tot_d = float(deg.sum())
+    if not tot_d > 0.0:
+        return _sp.csr_matrix((np.ones(w_csr.nnz, dtype=np.float64), w_csr.indices.copy(), w_csr.indptr.copy()), shape=w_csr.shape)
+    pi = deg / tot_d
+    xc = sites.astype(np.float64) - pi @ sites.astype(np.float64)
+    max_abs = float(np.max(np.abs(xc))) if xc.size else 0.0
+    if max_abs > 0.0:
+        xc = xc / max_abs
+    inv_d = np.where(deg > 0.0, 1.0 / np.where(deg > 0.0, deg, 1.0), 0.0)
+    rows_e = np.repeat(np.arange(n_s, dtype=np.int32), np.diff(w_csr.indptr))
+    cols_e = w_csr.indices
+    inv_l = np.ones(w_csr.nnz, dtype=np.float64)
+    if n_s < xc.shape[1] and n_s <= 8192:
+        g_xx = xc @ xc.T
+        g_vx = g_xx - (w_csr @ g_xx) * inv_d[:, None]
+        txv = np.ascontiguousarray(g_vx.T)
+        step = 20000
+        for s0 in range(0, w_csr.nnz, step):
+            s1 = min(w_csr.nnz, s0 + step)
+            ru, rv = rows_e[s0:s1], cols_e[s0:s1]
+            dx = g_xx[ru] - g_xx[rv]
+            dv = txv[ru] - txv[rv]
+            num = (dv * dv) @ pi
+            den = (dx * dv) @ pi
+            good = (ru != rv) & (den > 1e-18 * np.maximum(1.0, np.abs(num)))
+            inv_l[s0:s1] = np.where(good, den / np.maximum(num, 1e-18), 1.0)
+    else:
+        edge_num = np.zeros(w_csr.nnz, dtype=np.float64)
+        edge_den = np.zeros(w_csr.nnz, dtype=np.float64)
+        slab = 64
+        for c0 in range(0, xc.shape[1], slab):
+            xs = xc[:, c0:c0 + slab]
+            gs = (deg[:, None] * xs - (w_csr @ xs)) / tot_d
+            vs = gs * (tot_d * inv_d)[:, None]
+            hs = (deg[:, None] * vs - (w_csr @ vs)) / tot_d
+            b_s = xc.T @ gs
+            q_s = xc.T @ hs
+            bx_s = xc @ b_s
+            qx_s = xc @ q_s
+            step = 100000
+            for s0 in range(0, w_csr.nnz, step):
+                s1 = min(w_csr.nnz, s0 + step)
+                ru, rv = rows_e[s0:s1], cols_e[s0:s1]
+                dx = xs[ru] - xs[rv]
+                edge_num[s0:s1] += np.einsum("ij,ij->i", dx, qx_s[ru] - qx_s[rv])
+                edge_den[s0:s1] += np.einsum("ij,ij->i", dx, bx_s[ru] - bx_s[rv])
+        good = (rows_e != cols_e) & (edge_den > 1e-18 * np.maximum(1.0, np.abs(edge_num)))
+        inv_l = np.where(good, edge_den / np.maximum(edge_num, 1e-18), 1.0)
+    return _sp.csr_matrix((inv_l, w_csr.indices.copy(), w_csr.indptr.copy()), shape=w_csr.shape)
+
+
+def _mouth(w, energy, own, others, inv_lam=None):
+    """Velocity-clock exit geometry of one block against all others as one grounded conductor.
 
     The current enters over the volume of the block and leaves through its
     contacts e with the others, which lie at zero. As for a pair, the jump at
@@ -739,6 +798,7 @@ def _mouth(w, energy, own, others):
     r = inv * (current - boundary)
     r -= null * _dot(null, r)
     direction, rr, value = r.copy(), _dot(r, r), 0.0
+    x_vec = np.zeros_like(r)
     tolerance = np.finfo(float).eps * rr
     while rr > tolerance:
         product = direction - inv * (inside @ (inv * direction)) - column * _dot(column, direction)
@@ -747,13 +807,39 @@ def _mouth(w, energy, own, others):
         if not curvature > 0.0:
             raise ArithmeticError("The connected diffusion operator lost positive curvature.")
         step = rr / curvature
+        x_vec += step * direction
         value += conductance * step * rr
         r -= step * product
         r -= null * _dot(null, r)
         update = _dot(r, r)
         direction = r + direction * (update / rr)
         rr = update
-    return (1.0 + value) / conductance, mass
+    if inv_lam is None:
+        return (1.0 + value) / conductance, mass
+    # Physical voltage in units of 1 / C (H = 1 + value, zero on outside).
+    volt = x_vec * inv * conductance
+    volt += 1.0 - _dot(boundary, volt)
+    w_in = w[own][:, own].tocoo()
+    il_in = inv_lam[own][:, own].tocsr()
+    e_in = energy[own][:, own].tocoo()
+    p_hy = float(np.sum(w_in.data * np.asarray(il_in[w_in.row, w_in.col]).ravel())) if w_in.nnz else 0.0
+    j_in = 0.0
+    if e_in.nnz:
+        u_m = e_in.row < e_in.col
+        if np.any(u_m):
+            ri, ci, ei = e_in.row[u_m], e_in.col[u_m], e_in.data[u_m]
+            ili = np.asarray(il_in[ri, ci]).ravel()
+            j_in = float(np.sum(ei * ili * (volt[ri] - volt[ci]) ** 2))
+    e_out = energy[own][:, others].tocoo()
+    j_out = 0.0
+    if e_out.nnz:
+        il_out = inv_lam[own][:, others].tocsr()
+        ilo = np.asarray(il_out[e_out.row, e_out.col]).ravel()
+        j_out = float(np.sum(e_out.data * ilo * (volt[e_out.row] ** 2)))
+    j_hy = j_in + j_out
+    h_val = 1.0 + value
+    walked_unit = (h_val * h_val) * (p_hy / j_hy) if j_hy > 0.0 else (math.inf if p_hy > 0.0 else 0.0)
+    return walked_unit, mass
 
 
 def _stretch(clock, residual, conductance, perimeter, mass):
@@ -821,6 +907,14 @@ def coarsen(x, dimension, owner, coarse, z, w, energy, variation, clock, spread=
     count = np.bincount(owner, minlength=len(z)).astype(float)
     log_clock, everything = math.log(clock), volume.sum()
     packed = np.bincount(z, weights=np.zeros(len(z)) if spread is None else count * spread, minlength=k)
+    site_x = np.zeros((len(z), x.shape[1]), dtype=np.float64)
+    for chunk in tiles(len(owner), x.raw.shape[1]):
+        blk = x._normalized(chunk)
+        if x.axes is not None:
+            blk = blk @ x.axes
+        np.add.at(site_x, owner[chunk], blk)
+    site_x /= np.where(count > 0.0, count, 1.0)[:, None]
+    inv_lam = _hy_inv_lam(site_x, w)
     generation, node, merges = list(range(k)), list(range(k)), []
     tested, exits, pairs = {}, {}, 0
 
@@ -839,12 +933,8 @@ def coarsen(x, dimension, owner, coarse, z, w, energy, variation, clock, spread=
         """
         if generation[i] not in exits:
             others = np.setdiff1d(np.arange(len(z)), group[i])
-            resistance, mass = _mouth(w, energy, group[i], others)
-            # What a walker from anywhere in the block covers inside of it
-            # until it leaves, in squared lengths, against the variance of the
-            # block: twice as much for a level of any factor of a product.
-            stay = max(0.0, 1.0 - sum(links[i].values()) / volume[i])
-            walked = resistance * mass * (1.0 - mass / everything) * stay
+            walked_unit, mass = _mouth(w, energy, group[i], others, inv_lam=inv_lam)
+            walked = (1.0 - mass / everything) * walked_unit
             within = (parts[i].trace() - packed[i]) / parts[i].count
             exits[generation[i]] = -math.inf if within <= 0.0 else math.log(2.0 * within / walked) if walked > 0.0 else math.inf
         return exits[generation[i]]

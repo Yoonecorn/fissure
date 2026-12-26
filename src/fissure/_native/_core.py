@@ -398,12 +398,12 @@ def _compose_components(children, origin, unit, mean):
     )
 
 
-def _pass(x, owner, count, graph):
+def _pass(x, owner, count, graph, sites=None):
     """Propose and merge once. Lets go of the working space of the rows."""
     coarse = graph.propose()
     proposal = graph.refine(coarse)
     try:
-        return (proposal, *coarsen(x, owner, count, coarse, proposal, graph))
+        return (proposal, *coarsen(x, owner, count, coarse, proposal, graph, sites=sites))
     finally:
         for space in (x.blocks, x.store, x.projection):
             if space is not None:
@@ -413,7 +413,7 @@ def _pass(x, owner, count, graph):
         x._held.clear()
 
 
-def _settle(array, index, device, x, owner, count, graph, z):
+def _settle(array, index, device, x, owner, count, graph, z, sites_all=None):
     """Fit every group of the first pass on its own, until every piece stays whole.
 
     What holds for a table has to hold for each of its groups, on its own
@@ -460,7 +460,8 @@ def _settle(array, index, device, x, owner, count, graph, z):
             if len(sites) == 1:
                 proposal, label, merges, pairs = np.zeros(1, np.int32), np.zeros(1, np.int32), [], 0
             else:
-                proposal, label, pairs, merges, *_ = _pass(own, local, count[sites], graph.among(sites, (unit / own.source.unit) ** 2))
+                sub_sites = sites_all[sites] if sites_all is not None else None
+                proposal, label, pairs, merges, *_ = _pass(own, local, count[sites], graph.among(sites, (unit / own.source.unit) ** 2), sites=sub_sites)
             n, scale = len(rows), own.source.unit / unit
             centre = (own.source.mean * own.source.unit + (own.source.origin - origin)) / unit - mean
             error = scale * scale * float(values.sum()) / (n * (n - 1.0)) if n > 1 else 0.0
@@ -809,9 +810,10 @@ class Fissure:
                 del owner
                 return self._fit_components(array, index, members, component, paged)
 
-        proposal, z, tested, merges, links, volume, reach = _pass(x, owner, count, graph)
+        sites_arr = sites.load()
+        proposal, z, tested, merges, links, volume, reach = _pass(x, owner, count, graph, sites=sites_arr)
         if len(volume) > 1:
-            parts, more = _settle(array, index, self._device_resolved_ == "cuda", x, owner, count, graph, z)
+            parts, more = _settle(array, index, self._device_resolved_ == "cuda", x, owner, count, graph, z, sites_all=sites_arr)
             tested += more
             touching = graph.quotient(name(parts, len(z)))[:2]
             z, proposal, merges = assemble(parts, *level(parts, *touching, reach), len(z))

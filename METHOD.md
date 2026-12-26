@@ -164,13 +164,21 @@ No passage is narrower than its thinnest contour. Where $\bar A<\check A$, the s
 
 ## The exits of a block
 
-A block may be open to all others together although each single contact is narrow: the level of one factor in a product of many has contacts with every other level. For a block $A$ of volume $V_A$, let $R_A$ be its resistance to all others, taken as one conductor, and $q_A$ the share of its steps that leave. What a walker from anywhere in the block covers inside of it until it leaves is
+A block may be open to all others together although each single contact is narrow: the level of one factor in a product of many has contacts with every other level. When independent factors have unequal numbers of levels, a coarser factor changes less often per step than a finer factor. To normalize unequal refresh rates without tuning parameters, let $X_c$ be the site coordinates centred under the stationary law $\pi_i = D_i / V$, let $U = (I - D^{-1}W)X_c$ be the expected one-step displacement, and define the two symmetric second-moment matrices $B = \mathbb E_\pi[X_c^T U] = V^{-1} X_c^T(D - W)X_c$ and $Q = \mathbb E_\pi[U^T U]$. On each contact $(i,j)$ with displacement $\delta_{ij} = X_{c,i} - X_{c,j}$, the inverse characteristic forecast time is
 
 $$
-\ell_A^2=R_AV_A\left(1-\frac{V_A}{V}\right)(1-q_A).
+\lambda_{ij} = \frac{\delta_{ij}^T Q \delta_{ij}}{\delta_{ij}^T B \delta_{ij}},
 $$
 
-In a product of independent factors that change equally often, this is **exactly twice** the variance $\mathrm{var}(A)$ inside a level of any factor. If a level has probability $p$ and one of $F$ factors is redrawn per step, the walk leaves after $F/(1-p)$ steps, and each of them adds $2/F$ times the variance of the other factors. The factor $1-V_A/V=1-p$ makes it exact.
+which is invariant to translation, scaling, orthogonal rotation, and row or column permutation, and reduces identically to a constant when all directions relax at the same rate. Reusing the grounded mouth voltage $u$ already solved by conjugate gradients on block $A$ (with $u = 0$ outside $A$ and stationary mean $H_A = 1 + C_A R_A - 1 = C_A R_A$), accumulate in one edge pass
+
+$$
+P_A = \sum_{i,j\in A} \frac{W_{ij}}{\lambda_{ij}}, \qquad
+J_A = \sum_{\substack{i<j \\ i,j\in A}} \frac{E_{ij}(u_i - u_j)^2}{\lambda_{ij}} + \sum_{i\in A,\, j\notin A} \frac{E_{ij} u_i^2}{\lambda_{ij}}, \qquad
+\ell_A^2 = \left(1 - \frac{V_A}{V}\right) H_A^2 \frac{P_A}{J_A}.
+$$
+
+In a product of independent factors of **arbitrary** cardinalities, $\ell_A^2$ equals **exactly twice** the variance $\mathrm{var}(A)$ inside any subset of levels of any factor (reducing identically to $R_A V_A (1 - V_A/V)(1 - q_A)$ when $\lambda_{ij}$ is constant). For tall tables ($n \ge d$), $B$ and $Q$ are evaluated in 64-column slabs via $G = V^{-1}(D-W)X_c$ and $H = V^{-1}(D-W)U$ without ever allocating a $d \times d$ matrix; for wide tables ($n < d$), the exact dual Gram form $G_{XX} = X_c X_c^T$ avoids $d \times d$ storage entirely.
 
 A real group holds the walk longer. So does a crowd of rows that chance makes: $m$ rows where $m/t$ are expected have exits that resist $t$ times as well. A Poisson count of mean $m/t$ reaches $m$ at a price of $m(\log t-1+1/t)$ nats, and a table has $Nt/m$ places where $m/t$ rows are expected. The largest crowd that chance makes has
 

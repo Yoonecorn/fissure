@@ -1,15 +1,15 @@
 
 // ------------------------------------------------------------------ coarsen
 extern "C" void* fissure_arrange(i64 n, const i64* ptr, const u16* col, const double* w, const double* v, const i64* count, const i32* label,
-                                 i64 k, int threads) {
+                                 i64 k, const double* sites, i64 dim, int threads) {
   std::unique_ptr<Solver> g;
-  guard([&] { g = std::make_unique<Solver>(Csr{n, ptr, col, w}, v, count, label, k, threads); });
+  guard([&] { g = std::make_unique<Solver>(Csr{n, ptr, col, w}, v, count, label, k, threads, false, sites, dim); });
   return g.release();
 }
 extern "C" void* fissure_arrange_device(i64 n, const i64* ptr, const u16* col, const double* w, const double* v, const i64* count,
-                                        const i32* label, i64 k, int threads) {
+                                        const i32* label, i64 k, const double* sites, i64 dim, int threads) {
   std::unique_ptr<Solver> g;
-  guard([&] { g = std::make_unique<Solver>(Csr{n, ptr, col, w}, v, count, label, k, threads, true); });
+  guard([&] { g = std::make_unique<Solver>(Csr{n, ptr, col, w}, v, count, label, k, threads, true, sites, dim); });
   return g.release();
 }
 extern "C" void fissure_arrange_free(void* handle) { delete static_cast<Solver*>(handle); }

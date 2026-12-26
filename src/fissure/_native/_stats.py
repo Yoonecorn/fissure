@@ -514,7 +514,7 @@ def dense(quotient):
     return links, np.bincount(row, weights=weight, minlength=k)
 
 
-def coarsen(x, owner, count, coarse, z, contacts):
+def coarsen(x, owner, count, coarse, z, contacts, sites=None):
     """Merge the strongest contact without an interface until every contact shows one.
 
     The blocks ``z`` are pieces of the groups ``coarse``. Pieces of one group
@@ -535,7 +535,7 @@ def coarsen(x, owner, count, coarse, z, contacts):
     clock = math.log(contacts.clock)
     size = np.bincount(z, weights=np.diff(contacts.ptr))
     packed = np.bincount(z, weights=0.0 * count if contacts.spread is None else count * contacts.spread, minlength=k)
-    layout = contacts.arrange(z)
+    layout = contacts.arrange(z, sites=sites)
     grain = _native.call_int("fissure_pair_grain")
     generation = list(range(k))
     node = list(range(k))
@@ -588,12 +588,12 @@ def coarsen(x, owner, count, coarse, z, contacts):
         many contacts, each of them narrow, is no population of its own.
         """
         fresh = [b for b in range(k) if members[b] is not None and generation[b] not in exits]
-        for b, (residual, conductance, _, mass) in zip(fresh, layout.mouths([members[b] for b in fresh]).tolist()):
+        for b, (residual, conductance, walked_unit, mass) in zip(fresh, layout.mouths([members[b] for b in fresh]).tolist()):
             # What a walker from anywhere in the block covers inside of it
-            # until it leaves, in squared lengths, against the variance of the
-            # block: twice as much for a level of any factor of a product.
-            stay = max(0.0, 1.0 - links[b].sum() / volume[b])
-            walked = (1.0 + residual) / conductance * mass * (1.0 - mass / everything) * stay
+            # until it leaves under the velocity clock, in squared lengths,
+            # against the variance of the block: twice as much for any subset
+            # of a product factor regardless of level count.
+            walked = (1.0 - mass / everything) * walked_unit
             within = (parts[b].trace - packed[members[b]].sum()) / parts[b].count
             exits[generation[b]] = -math.inf if within <= 0.0 else math.log(2.0 * within / walked) if walked > 0.0 else math.inf
         found = []

@@ -10,6 +10,7 @@
 #pragma once
 #include "moving.hpp"
 #include "heat.hpp"
+#include "dense.hpp"
 
 namespace fissure {
 
@@ -22,13 +23,17 @@ struct Arrangement {
   Buffer<double> energy, contact_area;
   Buffer<double> v;
   Buffer<double> rows;     // observations at every site
+  Buffer<u16> home;        // proposal of every arranged site
+  Buffer<double> inv_lam;  // inverse velocity-clock rate (d' B d) / (d' Q d) per edge
   // Sums of the contacts of every site with every proposal it touches.
   Buffer<i64> near;
   Buffer<u16> block;
   Buffer<double> weight, heat, area;
   std::vector<double> flow;  // energy between proposals, k x k
 
-  Arrangement(const Csr& g, const double* variance, const i64* count, const i32* label, i64 blocks, int threads) : n(g.n), k(blocks) {
+  Arrangement(const Csr& g, const double* variance, const i64* count, const i32* label, i64 blocks, int threads,
+              const double* sites = nullptr, i64 dim = 0)
+      : n(g.n), k(blocks) {
     start.reset(k + 1);
     for (i64 i = 0; i < n; ++i) ++start[label[i] + 1];
     for (i64 b = 0; b < k; ++b) start[b + 1] += start[b];
@@ -53,9 +58,9 @@ struct Arrangement {
     col.reset(std::max<i64>(1, ptr[n]));
     contact_area.reset(std::max<i64>(1, ptr[n]));
     energy.reset(std::max<i64>(1, ptr[n]));
-    std::vector<u16> home(static_cast<std::size_t>(n));
+    home.reset(std::max<i64>(1, n));
     for (i64 b = 0; b < k; ++b) {
-      for (i64 t = start[b]; t < start[b + 1]; ++t) home[static_cast<std::size_t>(t)] = static_cast<u16>(b);
+      for (i64 t = start[b]; t < start[b + 1]; ++t) home[t] = static_cast<u16>(b);
     }
     // Two passes over the sorted rows: count the proposals, then sum over them.
     parallel_for(n, 256, threads, [&](i64 a, i64 b, int) {
@@ -103,6 +108,326 @@ struct Arrangement {
         for (i64 q = near[t]; q < near[t + 1]; ++q) flow[static_cast<std::size_t>(a * k + block[q])] += heat[q];
       }
     });
+    inv_lam.reset(std::max<i64>(1, ptr[n]));
+    inv_lam.fill(1.0);
+    if (sites && dim > 0 && n > 1 && ptr[n] > 0) {
+      std::vector<double> deg(static_cast<std::size_t>(n), 0.0);
+      parallel_for(n, 512, threads, [&](i64 a, i64 b, int) {
+        for (i64 t = a; t < b; ++t) {
+          double dsum = 0.0;
+          const double vt = v[t];
+          for (i64 p = ptr[t]; p < ptr[t + 1]; ++p) dsum += energy[p] * (0.5 * (vt + v[col[p]]));
+          deg[static_cast<std::size_t>(t)] = dsum;
+        }
+      });
+      double tot_d = 0.0;
+      for (i64 t = 0; t < n; ++t) tot_d += deg[static_cast<std::size_t>(t)];
+      if (tot_d > 0.0) {
+        const std::size_t sd = static_cast<std::size_t>(dim);
+        std::vector<double> wt(static_cast<std::size_t>(n));
+        for (i64 t = 0; t < n; ++t) wt[static_cast<std::size_t>(t)] = deg[static_cast<std::size_t>(t)] / tot_d;
+
+        // Deterministic fixed-chunk weighted mean of site coordinates.
+        constexpr i64 kChunk = 256;
+        const i64 chunks = (n + kChunk - 1) / kChunk;
+        std::vector<double> chunk_mu(static_cast<std::size_t>(chunks) * sd, 0.0);
+        parallel_for(chunks, 1, threads, [&](i64 ca, i64 cb, int) {
+          for (i64 c = ca; c < cb; ++c) {
+            const i64 lo = c * kChunk, hi = std::min(n, lo + kChunk);
+            double* out_mu = chunk_mu.data() + static_cast<std::size_t>(c) * sd;
+            for (i64 t = lo; t < hi; ++t) {
+              const double w_t = wt[static_cast<std::size_t>(t)];
+              const double* row = sites + static_cast<i64>(from[t]) * dim;
+              for (i64 h = 0; h < dim; ++h) out_mu[static_cast<std::size_t>(h)] += w_t * row[h];
+            }
+          }
+        });
+        std::vector<double> mu(sd, 0.0);
+        for (i64 c = 0; c < chunks; ++c) {
+          const double* cm = chunk_mu.data() + static_cast<std::size_t>(c) * sd;
+          for (std::size_t h = 0; h < sd; ++h) mu[h] += cm[h];
+        }
+        chunk_mu.clear();
+        chunk_mu.shrink_to_fit();
+
+        std::vector<double> xc(static_cast<std::size_t>(n) * sd);
+        parallel_for(n, 256, threads, [&](i64 a, i64 b, int) {
+          for (i64 t = a; t < b; ++t) {
+            const double* row = sites + static_cast<i64>(from[t]) * dim;
+            double* dst = xc.data() + static_cast<std::size_t>(t) * sd;
+            for (i64 h = 0; h < dim; ++h) dst[static_cast<std::size_t>(h)] = row[h] - mu[static_cast<std::size_t>(h)];
+          }
+        });
+        double max_abs = 0.0;
+        for (double val : xc) max_abs = std::max(max_abs, std::abs(val));
+        if (max_abs > 0.0) {
+          const double inv_max = 1.0 / max_abs;
+          parallel_for(n, 256, threads, [&](i64 a, i64 b, int) {
+            for (i64 t = a; t < b; ++t) {
+              double* dst = xc.data() + static_cast<std::size_t>(t) * sd;
+              for (i64 h = 0; h < dim; ++h) dst[static_cast<std::size_t>(h)] *= inv_max;
+            }
+          });
+        }
+
+        if (dim <= 128) {
+          // Low-D exact path (d <= 128 -> B and Q are <= 128 KB each!): zero slab buffers, minimal RAM under parallel _settle!
+          const std::size_t dd = sd * sd;
+          std::vector<double> mat_b(dd, 0.0), mat_q(dd, 0.0);
+          std::vector<double> vel(sd);
+          for (i64 t = 0; t < n; ++t) {
+            const double dt = deg[static_cast<std::size_t>(t)];
+            if (!(dt > 0.0)) continue;
+            const double v_t = v[t];
+            const double* xt = xc.data() + static_cast<std::size_t>(t) * sd;
+            std::fill(vel.begin(), vel.end(), 0.0);
+            for (i64 p = ptr[t]; p < ptr[t + 1]; ++p) {
+              const i64 u = col[p];
+              const double wtu = energy[p] * (0.5 * (v_t + v[u]));
+              const double* xu = xc.data() + static_cast<std::size_t>(u) * sd;
+              for (i64 h = 0; h < dim; ++h) vel[static_cast<std::size_t>(h)] += wtu * xu[h];
+            }
+            const double inv_dt = 1.0 / dt, w_t = wt[static_cast<std::size_t>(t)];
+            for (i64 h = 0; h < dim; ++h) vel[static_cast<std::size_t>(h)] = xt[h] - vel[static_cast<std::size_t>(h)] * inv_dt;
+            for (i64 i = 0; i < dim; ++i) {
+              const double wxi = w_t * xt[i], wvi = w_t * vel[static_cast<std::size_t>(i)];
+              double* bi = mat_b.data() + static_cast<std::size_t>(i) * sd;
+              double* qi = mat_q.data() + static_cast<std::size_t>(i) * sd;
+              for (i64 j = 0; j < dim; ++j) {
+                const double vj = vel[static_cast<std::size_t>(j)];
+                bi[static_cast<std::size_t>(j)] += wxi * vj;
+                qi[static_cast<std::size_t>(j)] += wvi * vj;
+              }
+            }
+          }
+          for (i64 i = 0; i < dim; ++i) {
+            for (i64 j = i + 1; j < dim; ++j) {
+              const std::size_t ij = static_cast<std::size_t>(i) * sd + static_cast<std::size_t>(j);
+              const std::size_t ji = static_cast<std::size_t>(j) * sd + static_cast<std::size_t>(i);
+              mat_b[ij] = mat_b[ji] = 0.5 * (mat_b[ij] + mat_b[ji]);
+              mat_q[ij] = mat_q[ji] = 0.5 * (mat_q[ij] + mat_q[ji]);
+            }
+          }
+          std::vector<double> bx(static_cast<std::size_t>(n) * sd), qx(static_cast<std::size_t>(n) * sd);
+          product(xc.data(), n, dim, mat_b.data(), dim, bx.data(), threads);
+          product(xc.data(), n, dim, mat_q.data(), dim, qx.data(), threads);
+          parallel_for(n, 256, threads, [&](i64 a, i64 e, int) {
+            for (i64 t = a; t < e; ++t) {
+              const double* xt = xc.data() + static_cast<std::size_t>(t) * sd;
+              const double* bxt = bx.data() + static_cast<std::size_t>(t) * sd;
+              const double* qxt = qx.data() + static_cast<std::size_t>(t) * sd;
+              for (i64 p = ptr[t]; p < ptr[t + 1]; ++p) {
+                const i64 u = col[p];
+                if (u == t) {
+                  inv_lam[p] = 1.0;
+                  continue;
+                }
+                const double* xu = xc.data() + static_cast<std::size_t>(u) * sd;
+                const double* bxu = bx.data() + static_cast<std::size_t>(u) * sd;
+                const double* qxu = qx.data() + static_cast<std::size_t>(u) * sd;
+                double num = 0.0, den = 0.0;
+                for (i64 h = 0; h < dim; ++h) {
+                  const double dh = xt[h] - xu[h];
+                  num += dh * (qxt[h] - qxu[h]);
+                  den += dh * (bxt[h] - bxu[h]);
+                }
+                const double scale = std::max(1.0, std::abs(num));
+                inv_lam[p] = (den > 1e-18 * scale) ? (den / std::max(num, 1e-18)) : 1.0;
+              }
+            }
+          });
+        } else if (n < dim && n <= 8192) {
+          // Dual exact form for wide tables (n < d): zero d x d allocation, O(n^2 * d) via SIMD Gram!
+          // G_xx = Xc Xc' (n x n), G_vx = (I - P) G_xx (n x n), txv = G_vx' (n x n).
+          // For every edge (t, u):
+          //   num = sum_k wt[k] * (txv[t, k] - txv[u, k])^2
+          //   den = sum_k wt[k] * (G_xx[t, k] - G_xx[u, k]) * (txv[t, k] - txv[u, k])
+          const std::size_t sn = static_cast<std::size_t>(n);
+          std::vector<double> g_xx(sn * sn, 0.0);
+          cross(xc.data(), n, xc.data(), n, dim, g_xx.data(), threads);
+          xc.clear();
+          xc.shrink_to_fit();
+
+          std::vector<double> g_vx(sn * sn, 0.0);
+          parallel_for(n, 64, threads, [&](i64 a, i64 b, int) {
+            for (i64 t = a; t < b; ++t) {
+              const double dt = deg[static_cast<std::size_t>(t)];
+              if (!(dt > 0.0)) continue;
+              const double vt = v[t];
+              const double inv_dt = 1.0 / dt;
+              const double* row_t = g_xx.data() + static_cast<std::size_t>(t) * sn;
+              double* out_t = g_vx.data() + static_cast<std::size_t>(t) * sn;
+              for (i64 p = ptr[t]; p < ptr[t + 1]; ++p) {
+                const i64 u = col[p];
+                const double p_tu = (energy[p] * (0.5 * (vt + v[u]))) * inv_dt;
+                const double* row_u = g_xx.data() + static_cast<std::size_t>(u) * sn;
+                for (i64 k = 0; k < n; ++k) out_t[static_cast<std::size_t>(k)] += p_tu * row_u[static_cast<std::size_t>(k)];
+              }
+              for (i64 k = 0; k < n; ++k) out_t[static_cast<std::size_t>(k)] = row_t[static_cast<std::size_t>(k)] - out_t[static_cast<std::size_t>(k)];
+            }
+          });
+          std::vector<double> txv(sn * sn);
+          transpose(g_vx.data(), n, n, txv.data(), threads);
+          g_vx.clear();
+          g_vx.shrink_to_fit();
+
+          parallel_for(n, 128, threads, [&](i64 a, i64 b, int) {
+            for (i64 t = a; t < b; ++t) {
+              const double* xxt = g_xx.data() + static_cast<std::size_t>(t) * sn;
+              const double* xvt = txv.data() + static_cast<std::size_t>(t) * sn;
+              for (i64 p = ptr[t]; p < ptr[t + 1]; ++p) {
+                const i64 u = col[p];
+                if (u == t) {
+                  inv_lam[p] = 1.0;
+                  continue;
+                }
+                const double* xxu = g_xx.data() + static_cast<std::size_t>(u) * sn;
+                const double* xvu = txv.data() + static_cast<std::size_t>(u) * sn;
+                double num = 0.0, den = 0.0;
+                for (i64 k = 0; k < n; ++k) {
+                  const double wk = wt[static_cast<std::size_t>(k)];
+                  const double dv = xvt[static_cast<std::size_t>(k)] - xvu[static_cast<std::size_t>(k)];
+                  const double dx = xxt[static_cast<std::size_t>(k)] - xxu[static_cast<std::size_t>(k)];
+                  num += wk * dv * dv;
+                  den += wk * dx * dv;
+                }
+                const double scale = std::max(1.0, std::abs(num));
+                inv_lam[p] = (den > 1e-18 * scale) ? (den / std::max(num, 1e-18)) : 1.0;
+              }
+            }
+          });
+        } else {
+          // Primal zero-(d x d) column-slab SIMD form:
+          // For slab S = Xc[:, c0:c0+b] (n x b, b <= 64):
+          //   G = (1/T)(D - W) S,  V = D^{-1}(T G),  H = (1/T)(D - W) V
+          //   B_slab = Xc' G (d x b),  Q_slab = Xc' H (d x b)  [both exact by symmetry of D - W!]
+          //   BX_slab = Xc B_slab (n x b),  QX_slab = Xc Q_slab (n x b)
+          // Accumulate edge num/den across slabs without ever allocating a d x d matrix!
+          const i64 kSlab = std::min<i64>(64, dim);
+          constexpr i64 kRowTile = 4096;
+          std::vector<double> edge_num(static_cast<std::size_t>(ptr[n]), 0.0);
+          std::vector<double> edge_den(static_cast<std::size_t>(ptr[n]), 0.0);
+          std::vector<double> g_slab(static_cast<std::size_t>(n * kSlab));
+          std::vector<double> v_slab(static_cast<std::size_t>(n * kSlab));
+          std::vector<double> h_slab(static_cast<std::size_t>(n * kSlab));
+          std::vector<double> gh_t(static_cast<std::size_t>(2 * kSlab * n));
+          std::vector<double> bq_t(static_cast<std::size_t>(2 * kSlab * dim));
+          std::vector<double> bq(static_cast<std::size_t>(dim * 2 * kSlab));
+          std::vector<double> bqx(static_cast<std::size_t>(n * 2 * kSlab));
+
+          for (i64 c0 = 0; c0 < dim; c0 += kSlab) {
+            const i64 b = std::min(kSlab, dim - c0);
+            const std::size_t sb = static_cast<std::size_t>(b);
+            // 1. G_slab = (1/T)(D - W) Xc[:, c0:c0+b] and V_slab = D^{-1}(T G_slab)
+            parallel_for(n, 256, threads, [&](i64 a, i64 e, int) {
+              for (i64 t = a; t < e; ++t) {
+                const double dt = deg[static_cast<std::size_t>(t)];
+                double* gt = g_slab.data() + static_cast<std::size_t>(t) * sb;
+                double* vt_out = v_slab.data() + static_cast<std::size_t>(t) * sb;
+                if (!(dt > 0.0)) {
+                  std::fill_n(gt, sb, 0.0);
+                  std::fill_n(vt_out, sb, 0.0);
+                  continue;
+                }
+                const double v_t = v[t];
+                const double* xt = xc.data() + static_cast<std::size_t>(t) * sd + static_cast<std::size_t>(c0);
+                for (i64 h = 0; h < b; ++h) gt[static_cast<std::size_t>(h)] = dt * xt[static_cast<std::size_t>(h)];
+                for (i64 p = ptr[t]; p < ptr[t + 1]; ++p) {
+                  const i64 u = col[p];
+                  const double wtu = energy[p] * (0.5 * (v_t + v[u]));
+                  const double* xu = xc.data() + static_cast<std::size_t>(u) * sd + static_cast<std::size_t>(c0);
+                  for (i64 h = 0; h < b; ++h) gt[static_cast<std::size_t>(h)] -= wtu * xu[static_cast<std::size_t>(h)];
+                }
+                const double inv_dt = 1.0 / dt, inv_tot = 1.0 / tot_d;
+                for (i64 h = 0; h < b; ++h) {
+                  vt_out[static_cast<std::size_t>(h)] = gt[static_cast<std::size_t>(h)] * inv_dt;
+                  gt[static_cast<std::size_t>(h)] *= inv_tot;
+                }
+              }
+            });
+            // 2. H_slab = (1/T)(D - W) V_slab
+            parallel_for(n, 256, threads, [&](i64 a, i64 e, int) {
+              for (i64 t = a; t < e; ++t) {
+                const double dt = deg[static_cast<std::size_t>(t)];
+                double* ht = h_slab.data() + static_cast<std::size_t>(t) * sb;
+                if (!(dt > 0.0)) {
+                  std::fill_n(ht, sb, 0.0);
+                  continue;
+                }
+                const double v_t = v[t];
+                const double* vt_in = v_slab.data() + static_cast<std::size_t>(t) * sb;
+                for (i64 h = 0; h < b; ++h) ht[static_cast<std::size_t>(h)] = dt * vt_in[static_cast<std::size_t>(h)];
+                for (i64 p = ptr[t]; p < ptr[t + 1]; ++p) {
+                  const i64 u = col[p];
+                  const double wtu = energy[p] * (0.5 * (v_t + v[u]));
+                  const double* vu = v_slab.data() + static_cast<std::size_t>(u) * sb;
+                  for (i64 h = 0; h < b; ++h) ht[static_cast<std::size_t>(h)] -= wtu * vu[static_cast<std::size_t>(h)];
+                }
+                const double inv_tot = 1.0 / tot_d;
+                for (i64 h = 0; h < b; ++h) ht[static_cast<std::size_t>(h)] *= inv_tot;
+              }
+            });
+            // 3. [B_slab'; Q_slab'] (2b x d) = [G_slab'; H_slab'] (2b x n) * Xc (n x d), streamed in row tiles to bound RAM!
+            transpose(g_slab.data(), n, b, gh_t.data(), threads);
+            transpose(h_slab.data(), n, b, gh_t.data() + static_cast<std::size_t>(b * n), threads);
+            std::fill_n(bq_t.data(), static_cast<std::size_t>(2 * b * dim), 0.0);
+            std::vector<double> tile_buf(static_cast<std::size_t>(2 * b * dim));
+            for (i64 r0 = 0; r0 < n; r0 += kRowTile) {
+              const i64 m_r = std::min(kRowTile, n - r0);
+              std::vector<double> gh_sub(static_cast<std::size_t>(2 * b * m_r));
+              for (i64 row_i = 0; row_i < 2 * b; ++row_i) {
+                std::copy_n(gh_t.data() + static_cast<std::size_t>(row_i * n + r0), static_cast<std::size_t>(m_r),
+                            gh_sub.data() + static_cast<std::size_t>(row_i * m_r));
+              }
+              product(gh_sub.data(), 2 * b, m_r, xc.data() + static_cast<std::size_t>(r0) * sd, dim, tile_buf.data(), threads);
+              for (std::size_t idx = 0; idx < static_cast<std::size_t>(2 * b * dim); ++idx) bq_t[idx] += tile_buf[idx];
+            }
+            // 4. [BX_slab, QX_slab] (n x 2b) = Xc (n x d) * [B_slab, Q_slab] (d x 2b)
+            transpose(bq_t.data(), 2 * b, dim, bq.data(), threads);
+            product(xc.data(), n, dim, bq.data(), 2 * b, bqx.data(), threads);
+
+            // 5. Accumulate edge_den and edge_num for slab [c0, c0 + b)
+            const std::size_t s2b = static_cast<std::size_t>(2 * b);
+            parallel_for(n, 256, threads, [&](i64 a, i64 e, int) {
+              for (i64 t = a; t < e; ++t) {
+                const double* xt = xc.data() + static_cast<std::size_t>(t) * sd + static_cast<std::size_t>(c0);
+                const double* bxt = bqx.data() + static_cast<std::size_t>(t) * s2b;
+                const double* qxt = bxt + sb;
+                for (i64 p = ptr[t]; p < ptr[t + 1]; ++p) {
+                  const i64 u = col[p];
+                  if (u == t) continue;
+                  const double* xu = xc.data() + static_cast<std::size_t>(u) * sd + static_cast<std::size_t>(c0);
+                  const double* bxu = bqx.data() + static_cast<std::size_t>(u) * s2b;
+                  const double* qxu = bxu + sb;
+                  double dn = 0.0, dd = 0.0;
+                  for (i64 h = 0; h < b; ++h) {
+                    const double dh = xt[static_cast<std::size_t>(h)] - xu[static_cast<std::size_t>(h)];
+                    dd += dh * (bxt[static_cast<std::size_t>(h)] - bxu[static_cast<std::size_t>(h)]);
+                    dn += dh * (qxt[static_cast<std::size_t>(h)] - qxu[static_cast<std::size_t>(h)]);
+                  }
+                  edge_den[static_cast<std::size_t>(p)] += dd;
+                  edge_num[static_cast<std::size_t>(p)] += dn;
+                }
+              }
+            });
+          }
+          parallel_for(n, 512, threads, [&](i64 a, i64 e, int) {
+            for (i64 t = a; t < e; ++t) {
+              for (i64 p = ptr[t]; p < ptr[t + 1]; ++p) {
+                if (col[p] == t) {
+                  inv_lam[p] = 1.0;
+                  continue;
+                }
+                const double num = edge_num[static_cast<std::size_t>(p)];
+                const double den = edge_den[static_cast<std::size_t>(p)];
+                const double scale = std::max(1.0, std::abs(num));
+                inv_lam[p] = (den > 1e-18 * scale) ? (den / std::max(num, 1e-18)) : 1.0;
+              }
+            }
+          });
+        }
+      }
+    }
   }
 
   i64 contacts(i64 b) const { return ptr[start[b + 1]] - ptr[start[b]]; }
@@ -172,8 +497,15 @@ class Pair {
     return out;
   }
   PairGeometry finish(int threads, PairGeometry out) {
-    if (alone_) {  // no passage to measure
-      for (const Segment& e : segment_) std::fill(wide_.data() + e.base + e.lo, wide_.data() + e.base + e.hi, 0.0);
+    if (alone_) {  // one-pass velocity-clock exit balance from the solved voltage
+      Pool::instance().team(threads, [&](int rank, int size, Barrier& barrier) {
+        const auto [begin, end] = share(load_, rank, size);
+        const Member me{rank, begin, end, barrier};
+        voltage(me);
+        const double walked_unit = mouth_clock(me, 1.0 + out.residual);
+        if (!rank) out.perimeter = walked_unit;
+      });
+      if (error_) std::rethrow_exception(error_);
       std::fill(side_.begin(), side_.end(), u8{0});
       return out;
     }
@@ -509,6 +841,52 @@ class Pair {
     me.barrier.wait();
   }
 
+  // Velocity-clock exit balance for a single block (side == 1) against all
+  // conducting neighbours (side == 2), reusing the voltage already solved by CG.
+  double mouth_clock(const Member& me, double H) {
+    double* wide = wide_.data();
+    const double* x = x_.data();
+    each(me, [&](const Segment& e, i64) {
+      for (i64 i = e.lo; i < e.hi; ++i) wide[e.base + i] = x[i];
+    });
+    me.barrier.wait();
+    each(me, [&](const Segment& e, i64 q) {
+      double p_in = 0.0, j_acc = 0.0;
+      for (i64 i = e.lo; i < e.hi; ++i) {
+        const i64 t = e.base + i;
+        const double xt = wide[t];
+        const double vt = g_.v[t];
+        for (i64 p = g_.ptr[t]; p < g_.ptr[t + 1]; ++p) {
+          const i64 u = g_.col[p];
+          if (u == t) continue;
+          const double e_tu = g_.energy[p];
+          const double inv_l = g_.inv_lam[p];
+          const u8 s_u = side_[static_cast<std::size_t>(g_.home[u])];
+          if (s_u == 1) {
+            p_in += e_tu * (0.5 * (vt + g_.v[u])) * inv_l;
+            if (t < u) {
+              const double diff = xt - wide[u];
+              j_acc += e_tu * inv_l * diff * diff;
+            }
+          } else if (s_u == 2) {
+            j_acc += e_tu * inv_l * xt * xt;
+          }
+        }
+      }
+      sums_[0][static_cast<std::size_t>(q)][0] = p_in;
+      sums_[0][static_cast<std::size_t>(q)][1] = j_acc;
+    });
+    me.barrier.wait();
+    each(me, [&](const Segment& e, i64) {
+      for (i64 i = e.lo; i < e.hi; ++i) wide[e.base + i] = 0.0;
+    });
+    me.barrier.wait();
+    const double p_hy = over_all(0, 0);
+    const double j_hy = over_all(0, 1);
+    if (!(j_hy > 0.0)) return p_hy > 0.0 ? kInf : 0.0;
+    return (H * H) * (p_hy / j_hy);
+  }
+
   // Unit injection has contrast F across each voltage level. F^2 times the
   // squared correlation with the original indicator discounts a small spurious
   // contour; the input boundary, where both are one, joins the minimisation.
@@ -770,8 +1148,9 @@ class Pair {
 // The arranged graph and the scratch of every thread that works on it.
 class Solver {
  public:
-  Solver(const Csr& g, const double* v, const i64* count, const i32* label, i64 k, int threads, bool device = false)
-      : graph_(g, v, count, label, k, threads) {
+  Solver(const Csr& g, const double* v, const i64* count, const i32* label, i64 k, int threads, bool device = false,
+         const double* sites = nullptr, i64 dim = 0)
+      : graph_(g, v, count, label, k, threads, sites, dim) {
     if (device) {
       if (Gpu* gpu = Gpu::get()) {
         try {

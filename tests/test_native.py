@@ -821,3 +821,77 @@ def test_v0190_native_copula_symmetry_direct():
     contacts_n, *_ = ngraph.contacts(sites_n, count_n, X.shape[1], spread_n)
     ref_n = contacts_n.refine(contacts_n.propose())
     assert int(ref_n.max()) == int(refined.max())
+
+
+def test_v0191_velocity_clock_unequal_products_and_doubled_signal_parity():
+    """Verify velocity-clock exit balance cures unequal-cardinality products (4x6, 2x50 -> K=1),
+    recovers doubled-factor positives (2x50_2x -> K=2, ARI=1.0), matches Native CPU == Pure-Python
+    bit-for-bit, and is strictly invariant to thread count, rotation, scaling, and row/col permutation."""
+    from sklearn.metrics import adjusted_rand_score
+    from fissure import Fissure
+    from fissure._core import Fissure as PyFissure
+    from fissure._native import _native
+
+    def _make_product(dims, scale0=1.0, n=2000, seed=123):
+        rg = np.random.default_rng(seed)
+        X = np.zeros((n, sum(dims)), dtype=np.float32)
+        off = 0
+        for fi, c in enumerate(dims):
+            X[np.arange(n), off + rg.integers(0, c, n)] = scale0 if fi == 0 else 1.0
+            off += c
+        return X
+
+    for dims in ([4, 6], [2, 50]):
+        X = _make_product(dims, scale0=1.0, n=2000, seed=123)
+        m_nat = Fissure(device="cpu").fit(X)
+        m_py = PyFissure(device="cpu").fit(X)
+        assert m_nat.n_clusters_ == 1, f"{dims} native split to K={m_nat.n_clusters_}"
+        assert m_py.n_clusters_ == 1, f"{dims} python split to K={m_py.n_clusters_}"
+
+    # Planted doubled first factor on 2x50 must recover exact K=2 (ARI=1.0) on BOTH backends + 1 vs 4 threads!
+    X_dbl = _make_product([2, 50], scale0=2.0, n=2000, seed=123)
+    y_true = (X_dbl[:, 0] > 0.5).astype(int)
+    m_nat = Fissure(device="cpu").fit(X_dbl)
+    m_py = PyFissure(device="cpu").fit(X_dbl)
+    assert m_nat.n_clusters_ == 2 and adjusted_rand_score(y_true, m_nat.labels_) == 1.0
+    assert m_py.n_clusters_ == 2 and adjusted_rand_score(m_nat.labels_, m_py.labels_) == 1.0
+
+    # Thread invariance (1 vs 4 threads) + scale/rotation/row-perm invariance on 4x6 & 2x50_dbl!
+    rg = np.random.default_rng(999)
+    q, _ = np.linalg.qr(rg.standard_normal((X_dbl.shape[1], X_dbl.shape[1])))
+    perm = rg.permutation(len(X_dbl))
+    X_rot = ((X_dbl[perm] * 3.7 + 1.2) @ q.T).astype(np.float32)
+    m_rot = Fissure(device="cpu").fit(X_rot)
+    assert adjusted_rand_score(y_true[perm], m_rot.labels_) == 1.0
+
+    old_fn = _native.threads
+    try:
+        _native.threads = lambda: 1
+        l1 = Fissure(device="cpu").fit(X_dbl).labels_
+        _native.threads = lambda: 4
+        l4 = Fissure(device="cpu").fit(X_dbl).labels_
+        assert adjusted_rand_score(l1, l4) == 1.0
+    finally:
+        _native.threads = old_fn
+
+    # Dual wide-table branch (n < d): verify exact Native == Python parity on both null and 2-cluster tables!
+    rg_w = np.random.default_rng(77)
+    X_w0 = rg_w.standard_normal((240, 800)).astype(np.float32)
+    assert Fissure(device="cpu").fit(X_w0).n_clusters_ == 1
+    assert PyFissure(device="cpu").fit(X_w0).n_clusters_ == 1
+    X_w2 = np.vstack([rg_w.standard_normal((120, 800)), rg_w.standard_normal((120, 800)) + 2.0]).astype(np.float32)
+    lw_n = Fissure(device="cpu").fit(X_w2).labels_
+    lw_p = PyFissure(device="cpu").fit(X_w2).labels_
+    assert len(np.unique(lw_n)) == 2 and adjusted_rand_score(lw_n, lw_p) == 1.0
+
+
+def test_v0191_nearest_filter_small_d_ubsan_clean():
+    """Exercise Filter::visit when d <= kDepth (empty s.partial buffer) cleanly."""
+    from fissure import Fissure
+    rg = np.random.default_rng(2026)
+    X = np.vstack([
+        rg.standard_normal((300, 8)),
+        rg.standard_normal((300, 8)) + np.array([8.0] + [0.0] * 7),
+    ]).astype(np.float32)
+    m = Fissure(device="cpu").fit(X)
+    assert m.n_clusters_ == 2

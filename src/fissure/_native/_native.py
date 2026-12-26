@@ -537,19 +537,24 @@ class Contacts:
             raise MemoryError("Not enough memory to contract the contact graph.")
         return ptr, col[:size].copy(), w[:size].copy()
 
-    def arrange(self, labels):
+    def arrange(self, labels, sites=None):
         """A layout with one contiguous range of sites per label."""
-        return Arrangement(self, np.ascontiguousarray(labels, dtype=np.int32))
+        return Arrangement(self, np.ascontiguousarray(labels, dtype=np.int32), sites=sites)
 
 
 class Arrangement:
     """Contacts of labelled sites, arranged for solving pairs of label sets."""
 
-    def __init__(self, contacts, labels):
+    def __init__(self, contacts, labels, sites=None):
         make = _lib.fissure_arrange_device if getattr(contacts, "device", False) else _lib.fissure_arrange
         make.restype = c_void_p
+        if sites is not None:
+            pts = np.ascontiguousarray(sites, dtype=np.float64)
+            pts_ptr, dim = _at(pts), int(pts.shape[1]) if pts.ndim == 2 else 0
+        else:
+            pts, pts_ptr, dim = None, c_void_p(0), 0
         self._handle = make(c_int64(contacts.n), _at(contacts.ptr), _at(contacts.col), _at(contacts.w), _at(contacts.v),
-                            _at(contacts.count), _at(labels), c_int64(int(labels.max()) + 1), c_int(threads()))
+                            _at(contacts.count), _at(labels), c_int64(int(labels.max()) + 1), pts_ptr, c_int64(dim), c_int(threads()))
         if not self._handle:
             raise MemoryError("Not enough memory to arrange the contact graph.")
         self.k = int(labels.max()) + 1
