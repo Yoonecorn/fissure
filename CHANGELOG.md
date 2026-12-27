@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.20.1] - 2026-12-27
+
+### Changed (Zero Statistical Math Changes — 100% Bit-Exact SHA-256 Parity with v0.20.0)
+- **Lazy `Group._settled()` (`src/fissure/_view.py`):** Defers Lloyd piece settling in `Group` until `worth()` succeeds whenever raw piece count is strictly below affine rank, plus early-exits `Table._whole()` when `len(count) <= 2` or `pieces.max() == 0`.
+- **Tiled AVX2/AVX-512 GEMM settling (`csrc/settle.hpp`):** Replaces scalar inner products in `settle_labels()` with 256-row L2-resident `RightFactor::multiply()` tiles while maintaining deterministic band reductions (`1 == 4` thread bit-exact) and zero `n × k` allocation.
+- **Graph-only `contacts(..., shell=False)` (`csrc/api_graph.inc`, `src/fissure/_native/_graph.py`, `src/fissure/_native/_core.py`):** Skips redundant plain-distance top-k ranking (`wants = 1` when `plain == nullptr`), `frozen > room` re-ranking, and `fissure_shell` for internal graph-only callers (`_Group.walk()`, `_Group.see()`, `_Table.open(own=True)`).
+- **Bounded glibc arena release (`csrc/fissure_native.cpp`):** Sets process-global glibc `mallopt(M_MMAP_THRESHOLD, 4 * 1024 * 1024)` (4 MiB) at library initialization under `__GLIBC__` so large temporary workspace buffers return to the OS promptly on free without penalizing sub-4 MiB allocations.
+- **Permanent unit tests (`tests/test_native.py`):** Adds `test_v0201_shell_false_wants1_matches_shell_true_bit_exact`, `test_v0201_tiled_gemm_settle_matches_python_and_thread_invariant`, and `test_v0201_lazy_settled_skips_nonworthy_and_matches_eager_bit_exact`.
+
+### Benchmarks & Verification (Warm-Cache Preloaded Pure-`fit()` Paired AB/BA `v0.20.0` vs `v0.20.1`)
+- **L4 GPU (same container, hard 8.0 GiB cgroup, `r-293e922c`):** 1M × 32 20-class 0.05% rare 23.66 s to 15.77 s (1.50×, host VmHWM 2,029.5 to 1,944.8 MB [-84.7 MB], VRAM flat 1,330 MB, combined 3,359.5 to 3,274.8 MB); 1M × 32 Gaussian null 3.97 s to 3.46 s (1.15×, host VmHWM 737.9 to 733.7 MB, VRAM flat 596 MB); paired 40M × 50 disk-mapped null 39.96 s to 38.50 s (1.04×, K = 1, host VmHWM 2.909 to 2.901 GiB, VRAM flat 8.541 GiB); alternating AB/BA Open-17 median per-cohort pure-fit 1.009 s to 0.958 s (-5.1%), host VmHWM 916.3 to 822.6 MB (-10.2%, VRAM flat 364 MB), total pure-fit sum 76.85 s to 77.65 s (+1.04%). Bit-exact SHA-256 parity across all 19 paired L4 fits.
+- **8-core CPU (same VM, warm-cache preloaded pure-`fit()` AB/BA, `cap_memory=True`):** 1M × 32 20-class rare 80.08 s to 63.73 s (1.26×, VmHWM 0.894 to 0.745 GB [-16.7%]); 1M × 32 null 17.08 s to 15.91 s (1.07×, VmHWM 0.451 to 0.447 GB); Open-17 total pure-fit 43.68 s to 43.44 s (-0.56%, VmHWM 0.638 to 0.495 GB [-22.4%], median per-cohort 0.590 s to 0.602 s [+2.14%]); README-9 total pure-fit 46.00 s to 45.56 s (-0.94%, VmHWM 0.725 to 0.593 GB [-18.1%]); wide 3,000 × 20,000 null 100.71 s to 100.37 s (-0.34%, VmHWM 2.012 to 1.936 GB [-76 MB]); connected wide 3,000 × 20,000 (K = 20) 91.67 s to 92.37 s (+0.76%, VmHWM 2.011 to 1.936 GB [-75 MB]). Bit-exact SHA-256 parity across all 30 paired CPU fits.
+- **Compilers, sanitizers & tests:** 6/6 Clang 18 & GCC 13 3-ISA (`x86-64`, `x86-64-v3`, `x86-64-v4`) `-Wall -Wextra -Werror` clean; Clang 18 ASan+UBSan+`-ftrivial-auto-var-init=pattern` clean (`0` errors); 156 passed Native pytest & 85 passed Pure-Python core pytest under `-W error::ResourceWarning`; zero accuracy or null regressions (all 9 open sensitive analytical factors unchanged).
+
 ## [0.20.0] - 2026-12-26
 
 ### Added

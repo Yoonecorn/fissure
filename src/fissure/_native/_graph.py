@@ -24,16 +24,17 @@ def _prediction_width(dilation, n, pilot, dimension):
     return math.ceil(min(n - 1, mass * (n / mass) ** (inverse / (1.0 + inverse))))
 
 
-def contacts(sites, count, dimension, spread=None):
-    """Return the contact measure and the frozen prediction scale of each site."""
+def contacts(sites, count, dimension, spread=None, *, shell=True):
+    """Return the contact measure and (when ``shell=True``) the frozen prediction scale of each site."""
     n = len(sites)
     pilot = min(n - 1, math.ceil(2.0 * math.log(n)))
     # Allocation estimate only. A wider supported width is always honoured.
     room = min(n - 1, math.ceil(pilot * math.sqrt(pilot)))
     while True:
         idx = np.empty((n, room), np.uint16)
-        plain = idx if spread is None else np.empty((n, room), np.uint16)
-        radii, dilation = np.empty((n, pilot)), np.empty(1)
+        plain = (idx if spread is None else np.empty((n, room), np.uint16)) if shell else None
+        radii = np.empty((n, pilot))
+        dilation = np.empty(1) if shell else None
         # Reuse the ordered squared distances while they fit in the space
         # of two numerical tiles. Wider neighborhoods are remeasured.
         saved = np.empty((n, room)) if n * room * 8 <= 64 * 1024**2 else None
@@ -43,10 +44,12 @@ def contacts(sites, count, dimension, spread=None):
         _native.call("fissure_balance", idx, radii, n, room, pilot, float(dimension), width, population, inverse, state)
         del radii
         columns = math.ceil(width.max())
-        frozen = _prediction_width(float(dilation[0]), n, pilot, dimension)
+        frozen = _prediction_width(float(dilation[0]), n, pilot, dimension) if shell else 0
         if max(columns, frozen) <= room:
             break
         room = max(columns, frozen)
+    if not shell:
+        return _native.Contacts(sites, spread, count, idx, columns, width, population, inverse, state, saved), 0, None, None
     rho, tau = np.empty(n), np.empty(n)
     _native.call("fissure_shell", sites.ref, plain, room, frozen, rho, tau)
     del plain

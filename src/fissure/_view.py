@@ -133,8 +133,13 @@ class Group:
         if not self.place.flags.writeable:
             self.place = self.place.copy()
         self.place -= self.matmul(self.count, self.place) / self.count.sum()
-        if self.pieces.max() > 0:
-            self.pieces = self._settled(np.arange(len(self.count)), self.pieces)
+        self._settled_done = False
+
+    def _ensure_settled(self):
+        if not self._settled_done:
+            self._settled_done = True
+            if self.pieces.max() > 0:
+                self.pieces = self._settled(np.arange(len(self.count)), self.pieces)
 
     def _settled(self, ids, label):
         """The pieces after every site has moved to the one whose scatter it adds least to."""
@@ -184,15 +189,21 @@ class Group:
     @cached_property
     def span(self):
         """Rows of the pieces, their span, and mixes of centres."""
+        self._ensure_settled()
         return self._span(np.arange(len(self.place)), self.pieces)
 
     def worth(self):
         """Whether contacts hold together in the held-out half-split directions more than across all directions."""
-        if self.pieces.max() == 0:
+        k_max = int(self.pieces.max())
+        if k_max == 0:
+            return False
+        r = self.rank = self._rank()
+        # Settling can only decrease or keep piece count, and span rank <= k_settled - 1 <= k_max.
+        # Only settle eagerly when k_max >= r; otherwise span rank < r is mathematically guaranteed!
+        if k_max >= r and self.span[1].shape[1] >= r:
             return False
         first, second = _halves(self.place, self.count, self.contacts())
-        r = self.rank = self._rank()
-        if self.span[1].shape[1] >= r or min(len(first), len(second)) < 2:
+        if min(len(first), len(second)) < 2:
             return False
         n_sites, d = self.place.shape
         halves = []
@@ -396,6 +407,8 @@ class Table:
 
     def _whole(self):
         """The parts of this table that a completed view of all of it shows, or None."""
+        if len(self.count) <= 2 or self.pieces.max() == 0:
+            return None
         group = self.view(None, None)
         # Exact same boolean condition (`worth()` AND `merged.max() > 0`), evaluated BEFORE expensive
         # `parts()` / `see()` / `table.merge()` so non-worthy groups skip view construction completely!

@@ -7,6 +7,15 @@
 #include "ballot.hpp"
 #include "settle.hpp"
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+namespace {
+struct _FissureMallocTune {
+  _FissureMallocTune() { mallopt(M_MMAP_THRESHOLD, 4 * 1024 * 1024); }
+} _fissure_malloc_tune;
+}  // namespace
+#endif
+
 using namespace fissure;
 
 namespace {

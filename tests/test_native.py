@@ -1211,3 +1211,104 @@ def test_v0200_completed_view_separation_invariance_and_parity(monkeypatch):
             a, b = rt(int(ii[t])), rt(int(jj[t]))
             if a != b: par[a] = b; exp.append((int(ii[t]), int(jj[t])))
         assert got == exp
+
+
+def test_v0201_shell_false_wants1_matches_shell_true_bit_exact():
+    """Verify contacts(..., shell=False) skips plain ranking and fissure_shell while producing
+    bit-identical Contacts graphs on both plain (spread=None) and Voronoi-packed (spread!=None) sites."""
+    from fissure._native import _graph as ng, _support as nsup
+
+    rg = np.random.default_rng(2020101)
+    X = rg.standard_normal((600, 24)).astype(np.float32)
+    X[:200, 0] += 4.5
+    x = nsup.Rows(X, None, False)
+    sites, owner, count, spread = nsup.quadrature(x)
+    dim = len(x.span())
+
+    # 1) Plain (spread=None)
+    g_true, frozen, rho, tau = ng.contacts(sites, count, dim, None, shell=True)
+    g_false, frozen_f, rho_f, tau_f = ng.contacts(sites, count, dim, None, shell=False)
+    assert frozen > 0 and rho is not None and tau is not None
+    assert frozen_f == 0 and rho_f is None and tau_f is None
+    assert np.array_equal(g_true.ptr, g_false.ptr)
+    assert np.array_equal(g_true.col, g_false.col)
+    assert np.array_equal(g_true.w, g_false.w)
+
+    # 2) Packed Voronoi sites (spread != None -> exercises wants=1 vs wants=2 in fissure_ranked!)
+    syn_spread = np.ascontiguousarray(rg.uniform(0.01, 0.25, size=len(sites)), dtype=np.float64)
+    g_t2, _, _, _ = ng.contacts(sites, count, dim, syn_spread, shell=True)
+    g_f2, _, _, _ = ng.contacts(sites, count, dim, syn_spread, shell=False)
+    assert np.array_equal(g_t2.ptr, g_f2.ptr)
+    assert np.array_equal(g_t2.col, g_f2.col)
+    assert np.array_equal(g_t2.w, g_f2.w)
+
+
+def test_v0201_tiled_gemm_settle_matches_python_and_thread_invariant():
+    """Verify tiled AVX2/AVX-512 RightFactor GEMM settle_labels matches pure-Python Group._settled()
+    bit-for-bit across low, medium, and wide dimensions (d=3, 32, 80, 300) and 1 vs 4 threads."""
+    from fissure import _view
+    from fissure._native import _native
+
+    for d in (3, 32, 80, 300):
+        rg = np.random.default_rng(2020100 + d)
+        n, k = 320, 9
+        place = np.ascontiguousarray(rg.standard_normal((n, d)), dtype=np.float64)
+        weight = np.ascontiguousarray(rg.uniform(1.0, 5.0, size=n), dtype=np.float64)
+        init = np.ascontiguousarray(rg.integers(0, k, size=n), dtype=np.int64)
+
+        # Reference pure-Python Lloyd
+        class _RefGroup(_view.Group):
+            matmul = staticmethod(np.matmul)
+        g = object.__new__(_RefGroup)
+        g.place, g.count = place, weight
+        ref = g._settled(np.arange(n), init.copy())
+
+        out1 = np.empty(n, dtype=np.int64)
+        out4 = np.empty(n, dtype=np.int64)
+        with _native.team(lambda: 1, lambda: 1):
+            _native.call("fissure_settle", place, weight, n, d, init, out1)
+        with _native.team(lambda: 4, lambda: 4):
+            _native.call("fissure_settle", place, weight, n, d, init, out4)
+        assert np.array_equal(out1, out4), f"1 vs 4 thread mismatch at d={d}"
+        assert np.array_equal(out1, ref), f"C++ GEMM settle vs Python mismatch at d={d}"
+
+
+def test_v0201_lazy_settled_skips_nonworthy_and_matches_eager_bit_exact():
+    """Verify lazy Group._settled() skips settling when worth()==False and pieces.max() < rank,
+    and yields bit-exact identical labels to eager settling on worthy multi-cluster mixtures."""
+    from fissure import Fissure, _view
+
+    # 1) Non-worthy Gaussian null: _settled() must NOT be called at all!
+    rg = np.random.default_rng(2020199)
+    X_null = rg.standard_normal((500, 32)).astype(np.float32)
+    orig_settled = _view.Group._settled
+    calls = [0]
+    def spy_settled(self, ids, label):
+        calls[0] += 1
+        return orig_settled(self, ids, label)
+    _view.Group._settled = spy_settled
+    try:
+        m_null = Fissure("cpu").fit(X_null)
+    finally:
+        _view.Group._settled = orig_settled
+    assert m_null.n_clusters_ == 1
+    assert calls[0] == 0, f"Expected 0 _settled() calls on non-worthy null, got {calls[0]}"
+
+    # 2) Worthy noisy 80D 4-cluster fixture: lazy vs forced-eager must be bit-exact!
+    rg2 = np.random.default_rng(20200)
+    y = np.repeat(np.arange(4), 500)
+    X_w = rg2.standard_normal((2000, 80))
+    C = np.array([[2.8, 0.0], [-2.8, 0.0], [0.0, 2.8], [0.0, -2.8]])
+    X_w[:, :2] += C[y]
+    X_w = X_w.astype(np.float32)
+    m_lazy = Fissure("cpu").fit(X_w)
+    orig_init = _view.Group.__init__
+    def eager_init(self, place, count, pieces):
+        orig_init(self, place, count, pieces)
+        self._ensure_settled()
+    _view.Group.__init__ = eager_init
+    try:
+        m_eager = Fissure("cpu").fit(X_w)
+    finally:
+        _view.Group.__init__ = orig_init
+    assert m_lazy.n_clusters_ == 4 and np.array_equal(m_lazy.labels_, m_eager.labels_)

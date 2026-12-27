@@ -10,8 +10,8 @@ extern "C" int fissure_ranked(const Source* sites, const double* spread, i64 k, 
     Ranking want[2];
     want[0].k = want[1].k = k;
     want[0].ref_spread = want[0].query_spread = spread;
-    const int wants = spread ? 2 : 1;
-    std::vector<double> logs(static_cast<std::size_t>(n), 0.0);
+    const int wants = (spread && plain) ? 2 : 1;
+    std::vector<double> logs(dilation ? static_cast<std::size_t>(n) : std::size_t{0}, 0.0);
     nearest(*sites, *sites, want, wants, threads, [&](int w, i64 i, const u32* id, const double* d2, i64) {
       u16* out = (w ? plain : idx) + i * k;
       for (i64 c = 0; c < k; ++c) out[c] = static_cast<u16>(id[c]);
@@ -19,7 +19,7 @@ extern "C" int fissure_ranked(const Source* sites, const double* spread, i64 k, 
         if (saved) std::copy_n(d2, k, saved + i * k);
         for (i64 c = 0; c < columns; ++c) dist[i * columns + c] = std::sqrt(d2[c]);
       }
-      if (w + 1 == wants && columns > 1) {
+      if (dilation && w + 1 == wants && columns > 1) {
         const double outer = std::sqrt(d2[columns - 1]);
         double s = 0.0;
         if (outer > 0.0) {
@@ -28,9 +28,11 @@ extern "C" int fissure_ranked(const Source* sites, const double* spread, i64 k, 
         logs[static_cast<std::size_t>(i)] = s;
       }
     });
-    double total = 0.0;
-    for (double v : logs) total += v;
-    *dilation = columns > 1 ? total / (static_cast<double>(n) * static_cast<double>(columns - 1)) : -1.0;
+    if (dilation) {
+      double total = 0.0;
+      for (double v : logs) total += v;
+      *dilation = columns > 1 ? total / (static_cast<double>(n) * static_cast<double>(columns - 1)) : -1.0;
+    }
   });
 }
 

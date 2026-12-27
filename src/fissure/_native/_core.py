@@ -422,7 +422,7 @@ class _Group(_view.Group):
 
     def walk(self, ids):
         spread = None if self.spread is None else self.spread[ids]
-        graph = contacts(self.sites.select(ids), self.weight[ids], max(1, min(self.rank, len(ids) - 1)), spread)[0]
+        graph = contacts(self.sites.select(ids), self.weight[ids], max(1, min(self.rank, len(ids) - 1)), spread, shell=False)[0]
         self.half = graph
         return np.unique(graph.propose(), return_inverse=True)[1]
 
@@ -447,7 +447,7 @@ class _Group(_view.Group):
                 rows = np.memmap(file, dtype=np.float32, mode="r", shape=(n, q))
             x = Rows(rows, None, table.device, pages=spill)
             sites, owner, count, spread = quadrature(x)
-            graph = contacts(sites, count, len(x.span()), spread)[0] if len(sites) > 1 else None
+            graph = contacts(sites, count, len(x.span()), spread, shell=False)[0] if len(sites) > 1 else None
             if graph is None:
                 label = np.zeros(1, np.int32)
             else:
@@ -562,7 +562,7 @@ class _Table(_view.Table):
                 if len(ids) == 1:
                     graph = None
                 elif own:
-                    graph = contacts(sites, count, len(values), spread)[0].among(np.arange(len(ids)), (sites.unit / x.source.unit) ** 2)
+                    graph = contacts(sites, count, len(values), spread, shell=False)[0].among(np.arange(len(ids)), (sites.unit / x.source.unit) ** 2)
                 else:
                     graph = graph.among(ids, length)
             yield _Table(array, index, self.device, self.pages, x, values, sites, owner, count, spread, graph, self.top)

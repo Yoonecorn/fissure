@@ -7,12 +7,14 @@
 #include <vector>
 
 #include "base.hpp"
+#include "dense.hpp"
 
 namespace fissure {
 
 // Exact weighted Ward/Hartigan-Wong batch Lloyd refinement matching Group._settled().
-// Allocates O(k * d) memory (zero n x k distance matrix!) and reduces sums deterministically
-// across fixed bands so 1 thread and T threads produce bit-identical labels.
+// Uses tiled AVX2/AVX-512 RightFactor GEMM (256-row L2-resident tiles -> O(256 * k) scratch,
+// zero n x k allocation!) and deterministic fixed-band reductions so 1 thread and T threads
+// produce bit-identical labels.
 inline i64 settle_labels(
     const double* place,
     const double* weight,
@@ -101,6 +103,7 @@ inline i64 settle_labels(
     }
 
     std::vector<double> c_sq(sk, 0.0);
+    std::vector<double> w_t(sd * sk, 0.0);
     for (std::size_t g = 0; g < sk; ++g) {
       if (count[g] > 0.0) {
         const double inv = 1.0 / count[g];
@@ -109,47 +112,55 @@ inline i64 settle_labels(
         for (i64 h = 0; h < d; ++h) {
           cg[h] *= inv;
           s += cg[h] * cg[h];
+          w_t[static_cast<std::size_t>(h) * sk + g] = cg[h];
         }
         c_sq[g] = s;
       }
     }
 
-    // Parallel scatter + exact Ward-cost argmin per site (zero n x k allocation!)
+    // Pack centre^T (d x k) once per iteration for AVX2/AVX-512 FMA GEMM!
+    const RightFactor right(w_t.data(), d, k, threads);
+
+    // Parallel tiled GEMM + exact Ward-cost argmin per site (256-row tiles -> zero n x k allocation!)
     const i64 s_bands = std::min<i64>(64, std::max<i64>(1, (n + 511) / 512));
     const i64 s_bw = (n + s_bands - 1) / s_bands;
     std::vector<double> b_scat(static_cast<std::size_t>(s_bands), 0.0);
     Pool::instance().run(s_bands, threads, [&](i64 bi, int) {
       const i64 a = bi * s_bw;
       const i64 e = std::min(n, a + s_bw);
+      constexpr i64 kTile = 256;
+      std::vector<double> dots(static_cast<std::size_t>(std::min<i64>(kTile, e - a)) * sk);
       double scat = 0.0;
-      for (i64 i = a; i < e; ++i) {
-        const double* xi = place + static_cast<std::size_t>(i) * sd;
-        const double wi = weight[i];
-        const double si = size_sq[static_cast<std::size_t>(i)];
-        const i64 lg = cur[static_cast<std::size_t>(i)];
-        double best_cost = std::numeric_limits<double>::infinity();
-        i64 best_g = 0;
-        for (i64 g = 0; g < k; ++g) {
-          const double cg_cnt = count[static_cast<std::size_t>(g)];
-          if (!(cg_cnt > 0.0)) continue;
-          const double* cg = centre.data() + static_cast<std::size_t>(g) * sd;
-          double dot = 0.0;
-          for (i64 h = 0; h < d; ++h) dot += xi[h] * cg[h];
-          const double d2 = std::max(0.0, si - 2.0 * dot + c_sq[static_cast<std::size_t>(g)]);
-          double cost;
-          if (g == lg) {
-            scat += wi * d2;
-            const double rest = cg_cnt - wi;
-            cost = (rest > 0.0) ? (d2 * cg_cnt / rest) : 0.0;
-          } else {
-            cost = d2 * cg_cnt / (cg_cnt + wi);
+      for (i64 t0 = a; t0 < e; t0 += kTile) {
+        const i64 m = std::min<i64>(kTile, e - t0);
+        right.multiply(place + static_cast<std::size_t>(t0) * sd, m, dots.data());
+        for (i64 r = 0; r < m; ++r) {
+          const i64 i = t0 + r;
+          const double wi = weight[i];
+          const double si = size_sq[static_cast<std::size_t>(i)];
+          const i64 lg = cur[static_cast<std::size_t>(i)];
+          const double* dr = dots.data() + static_cast<std::size_t>(r) * sk;
+          double best_cost = std::numeric_limits<double>::infinity();
+          i64 best_g = 0;
+          for (i64 g = 0; g < k; ++g) {
+            const double cg_cnt = count[static_cast<std::size_t>(g)];
+            if (!(cg_cnt > 0.0)) continue;
+            const double d2 = std::max(0.0, si - 2.0 * dr[static_cast<std::size_t>(g)] + c_sq[static_cast<std::size_t>(g)]);
+            double cost;
+            if (g == lg) {
+              scat += wi * d2;
+              const double rest = cg_cnt - wi;
+              cost = (rest > 0.0) ? (d2 * cg_cnt / rest) : 0.0;
+            } else {
+              cost = d2 * cg_cnt / (cg_cnt + wi);
+            }
+            if (cost < best_cost) {
+              best_cost = cost;
+              best_g = g;
+            }
           }
-          if (cost < best_cost) {
-            best_cost = cost;
-            best_g = g;
-          }
+          nxt[static_cast<std::size_t>(i)] = best_g;
         }
-        nxt[static_cast<std::size_t>(i)] = best_g;
       }
       b_scat[static_cast<std::size_t>(bi)] = scat;
     });
@@ -159,7 +170,6 @@ inline i64 settle_labels(
     best = scatter;
     former = cur;
 
-    // Compact labels canonically (sorted unique IDs -> 0..k_new-1, matching np.unique(return_inverse=True)[1])
     std::vector<i64> remap(sk, -1);
     i64 k_new = 0;
     for (i64 i = 0; i < n; ++i) remap[static_cast<std::size_t>(nxt[static_cast<std::size_t>(i)])] = 1;

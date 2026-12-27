@@ -1,4 +1,4 @@
-# FISSURE (v0.20.0)
+# FISSURE (v0.20.1)
 
 **Zero-tuning, GPU-accelerated hierarchical clustering with calibrated null rejection.**
 
@@ -10,7 +10,7 @@ FISSURE (`fissure-cluster`) replaces resolution-parameter clustering such as Lei
 
 ![FISSURE benchmark overview](docs/fig1_benchmark_overview.png)
 
-*Figure 1: FISSURE v0.20.0 across null calibration, rare-cell recovery, hierarchy and real-atlas accuracy, against other methods at default and swept settings. Panel B counts are from v0.16.0, the last release run on that full set.*
+*Figure 1: FISSURE v0.20.0 across null calibration, rare-cell recovery, hierarchy and real-atlas accuracy, against other methods at default and swept settings (v0.20.1 produces bit-identical labels across all benchmarks). Panel B counts are from v0.16.0, the last release run on that full set.*
 
 ## Why FISSURE?
 
@@ -24,6 +24,10 @@ FISSURE (`fissure-cluster`) replaces resolution-parameter clustering such as Lei
 FISSURE builds an adaptive reversible contact graph at local empty-ball scale, proposes candidate groups by spectral sweep, and greedily merges any pair whose diffusion separation fails an analytical likelihood and unimodal-spread test against a localized background.
 
 The full mathematical derivation is in [METHOD.md](METHOD.md).
+
+### What's new in v0.20.1
+
+- **Bit-exact megascale speedup & -16% to -22% lower host RAM (`0` statistical math changes, `100%` SHA-256 label parity with v0.20.0):** Lazily defers `Group._settled()` until a sub-group passes `worth()` whenever raw piece count is strictly below affine rank, replaces scalar dot loops in `csrc/settle.hpp` with 256-row tiled AVX2/AVX-512 `RightFactor` GEMM, adds `shell=False` (`wants=1`) to `contacts()` for internal graph-only callers (`walk()`, `see()`, `open(own=True)`), and sets glibc `mallopt(M_MMAP_THRESHOLD, 4 MiB)` at library load (note: process-global glibc allocator threshold so temporary multi-megabyte workspaces return to the OS immediately). On strictly warm-cache, preloaded pure-`fit()` paired AB/BA benchmarks against v0.20.0: on one L4 GPU, 1M × 32 20-class 0.05% rare speeds up 1.50× (23.66 s to 15.77 s, -84.7 MB host RAM, VRAM flat at 1,330 MB), 1M × 32 Gaussian speeds up 1.15× (3.97 s to 3.46 s), 40M × 50 hard-8 GiB disk-mapped null speeds up 39.96 s to 38.50 s with lower host VmHWM (2.909 to 2.901 GiB; VRAM flat at 8.541 GiB), and 17-cohort Open-17 median per-cohort latency drops 5.1% (1.009 s to 0.958 s) with -10.2% lower host RAM (916.3 to 822.6 MB; VRAM flat at 364 MB); on 8-core CPU, 1M × 32 20-class rare speeds up 1.26× (80.08 s to 63.73 s, -16.7% host RAM: 0.894 to 0.745 GB), 1M × 32 Gaussian speeds up 1.07× (17.08 s to 15.91 s), Open-17 total pure-fit wall improves 43.68 s to 43.44 s with -22.4% lower host RAM (0.638 to 0.495 GB), README-9 total pure-fit wall improves 46.00 s to 45.56 s with -18.1% lower host RAM (0.725 to 0.593 GB), and wide 3,000 × 20,000 null improves 100.71 s to 100.37 s with -76 MB host RAM (2.012 to 1.936 GB). Honest minor tradeoffs from `mallopt(4 MiB)`: paired L4 Open-17 total pure-fit sum ticks +1.04% (76.85 s to 77.65 s), 8-core CPU Open-17 median per-cohort pure-fit ticks +2.14% (0.590 s to 0.602 s), and connected wide 3,000 × 20,000 (K = 20) CPU wall ticks +0.76% (91.67 s to 92.37 s at -75 MB lower host RAM: 2.011 to 1.936 GB). Verified bit-identical SHA-256 labels across all 17 Open-17 cohorts, all 9 showcase atlases, 1M null, 1M rare20, and wide tables, 6/6 Clang 18 & GCC 13 3-ISA `-Werror` clean, Clang 18 ASan+UBSan+`-ftrivial-auto-var-init=pattern` clean, and 156 Native + 85 Pure-Python core tests passing under `-W error::ResourceWarning`.
 
 ### What's new in v0.20.0
 
@@ -167,9 +171,9 @@ It also passes 0/15 shuffled PBMC 68k, 7/7 disconnected stacks, and 30/30 trache
 
 ### Real high-dimensional and single-cell atlases
 
-Datasets marked † were held out in v0.1.0 (candidates in later releases were evaluated on them before locking); accuracy numbers are read programmatically from [benchmarks/final_scorecard.json](benchmarks/final_scorecard.json).
+Datasets marked † were held out in v0.1.0 (candidates in later releases were evaluated on them before locking); accuracy numbers and reference per-dataset timings are read programmatically from [benchmarks/final_scorecard.json](benchmarks/final_scorecard.json) (v0.20.1 produces bit-identical labels across all nine atlases).
 
-| Dataset (N, true K) | FISSURE v0.20.0 (8c CPU) | Leiden (res=1.0) | Leiden sweep (0.2–5.0) ARI | Louvain | PhenoGraph | HDBSCAN |
+| Dataset (N, true K) | FISSURE v0.20.1 (8c CPU) | Leiden (res=1.0) | Leiden sweep (0.2–5.0) ARI | Louvain | PhenoGraph | HDBSCAN |
 |---|---:|---:|---:|---:|---:|---:|
 | MNIST digits (70,000, 10) | K=10, ARI 0.919, NMI 0.906 (5.29s) | K=13, ARI 0.850, NMI 0.886 (10.97s) | 0.262–0.905 | ARI 0.785 | — | ARI 0.052 (83% noise) |
 | Fashion-MNIST (70,000, 10) | K=11, ARI 0.445, NMI 0.659 (6.83s) | K=23, ARI 0.387, NMI 0.604 (10.31s) | 0.142–0.467 | ARI 0.412 | — | ARI 0.026 (35% noise) |
@@ -193,7 +197,7 @@ Datasets marked † were held out in v0.1.0 (candidates in later releases were e
 | `predict()` on MNIST, 11,211 unseen cells | 93,713 cells/s; test ARI 0.953; OOD AUROC 0.949 | 0.120 s | — |
 | `predict()` on Hydra, 4,348 unseen cells | 48,694 cells/s; test ARI 0.578; OOD AUROC 0.964 | 0.089 s | — |
 
-## Known limitations (v0.20.0)
+## Known limitations (v0.20.1)
 
 - **Ultra-rare dense-atlas subtypes & closely related OOD pairs:** Real 0.2% blood-cell spikes reach 0.88 rare-group F1 (up from 0.27 in v0.16.1; 0.97 at 0.5%), while densely overlapping multi-lineage atlases (retina 0.31, Drosophila 0.42 — up from 0.23 and 0.38 in v0.19.2) still leave rare-subtype headroom; OOD novelty AUROC is 0.964 on Hydra and 0.949 on MNIST, and 0.849 averaged across five closely related blood-subtype pairs.
 - **GPU VRAM & host page-cache RSS:** GPU-resident caching speeds up large fits up to 2.85× at higher VRAM (0.58–2.34 GiB at 1M–10M; 11.34 GiB grouped and 20.84 GiB connected at 100M on an L4). On 32 GiB hosts, mapped page-cache RSS rises on grouped 20M/100M (3.47/16.38 GiB) and is reclaimed automatically under tighter RAM limits (verified on 40M × 50 at 2.84 GiB host VmHWM / 196 MB GPU VRAM inside a hard 8 GiB cgroup).
