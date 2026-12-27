@@ -132,3 +132,27 @@ extern "C" i64 fissure_components(i64 n, const i64* ptr, const u16* col, i32* la
   });
   return count;
 }
+
+// ------------------------------------------------------------------- strides
+extern "C" int fissure_surroundings(i64 n, const i64* ptr, const u16* col, const double* w, const double* place, i64 d, double* mean, double* mass,
+                                    double* noise, int threads) {
+  return guard([&] { surroundings(Csr{n, ptr, col, w}, place, d, mean, mass, noise, threads); });
+}
+
+extern "C" int fissure_strides(i64 n, const i64* ptr, const u16* col, const double* w, const double* place, i64 d, const double* mean,
+                               const double* mass, const i32* label, i64 k, double* sums, int threads) {
+  return guard([&] { strides(Csr{n, ptr, col, w}, place, d, mean, mass, label, k, sums, threads); });
+}
+
+extern "C" int fissure_leads(i64 n, const i64* ptr, const u16* col, const double* w, const i32* label, i64 k, double* sums, int threads) {
+  return guard([&] { leads(Csr{n, ptr, col, w}, label, k, sums, threads); });
+}
+
+extern "C" int fissure_ballot(i64 n, const i64* ptr, const u16* col, const Source* sites, const Source* rows, const i64* count, const double* near,
+                              const double* width, i64 k, const i32* label, u16* owner, int threads) {
+  return guard([&] { ballot(Csr{n, ptr, col, nullptr}, *sites, *rows, Voters{count, near, width, label}, k, owner, threads); });
+}
+
+extern "C" int fissure_settle(const double* place, const double* weight, i64 n, i64 d, const i64* label_in, i64* label_out, int threads) {
+  return guard([&] { settle_labels(place, weight, n, d, label_in, label_out, threads); });
+}

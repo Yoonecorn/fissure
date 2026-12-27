@@ -420,7 +420,9 @@ class _Blocks:
             return np.bincount(at, weights=values, minlength=room)
 
         count, volume = total(self.counts), total(self.volume)
-        mean = np.stack([total(self.counts * column) for column in self.means.T], axis=1) / count[:, None]
+        mean = np.zeros((k, self.means.shape[1]), dtype=np.float64)
+        np.add.at(mean, home, self.counts[:, None] * self.means)
+        mean /= count[:, None]
         gap = self.means - mean[home]
         variance = total(self.traces + self.counts * np.einsum("ij,ij->i", gap, gap)) / count
         links = total(self.links.ravel(), k * k, (home[:, None] * k + home).ravel()).reshape(k, k)
@@ -477,30 +479,26 @@ def _median(values, weights):
     return float(values[order[np.searchsorted(below, 0.5 * below[-1])]])
 
 
-def _forest(links, volume):
-    """The maximum-contact spanning forest in decreasing score order.
-
-    Ranking by cut / sqrt(V_i + V_j) gives the contact current per incident
-    volume. Keep direct contacts unless a path of stronger ones already
-    joins their endpoints (Kruskal's algorithm).
-    """
-    i, j = np.nonzero(np.triu(links, 1))
-    score = links[i, j] / np.sqrt(volume[i] + volume[j])
-    parent = list(range(len(links)))
-
-    def root(a):
-        while a != parent[a]:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-
-    pairs = []
-    for t in np.lexsort((j, i, -score)):
-        a, b = root(int(i[t])), root(int(j[t]))
-        if a != b:
-            parent[a] = b
-            pairs.append((int(i[t]), int(j[t])))
-    return pairs
+def _forest(links, volume, home=None):
+    """The maximum-contact spanning forest in decreasing score order (C++20 Kruskal)."""
+    k = len(links)
+    if k < 2:
+        return []
+    out_a = np.empty(k, dtype=np.int32)
+    out_b = np.empty(k, dtype=np.int32)
+    n_out = np.empty(1, dtype=np.int64)
+    _native.serial(
+        "fissure_forest",
+        k,
+        np.ascontiguousarray(links, dtype=np.float64),
+        np.ascontiguousarray(volume, dtype=np.float64),
+        None if home is None else np.ascontiguousarray(home, dtype=np.int32),
+        out_a,
+        out_b,
+        n_out,
+    )
+    m = int(n_out[0])
+    return list(zip(out_a[:m].tolist(), out_b[:m].tolist()))
 
 
 def dense(quotient):
@@ -514,7 +512,27 @@ def dense(quotient):
     return links, np.bincount(row, weights=weight, minlength=k)
 
 
-def coarsen(x, owner, count, coarse, z, contacts, sites=None):
+class _Seen:
+    """What the blocks look like where their contacts were found: their variance there."""
+
+    def __init__(self, rows, label, retire=False):
+        k = int(label.max()) + 1
+        self.n = np.bincount(label, minlength=k).astype(float)
+        self.sum, self.square = np.zeros((k, rows.shape[1])), np.zeros(k)
+        for first in range(0, len(rows), 1 << 16):
+            raw_sl = rows[first:first + (1 << 16)]
+            part, at = np.asarray(raw_sl, dtype=float), label[first:first + (1 << 16)]
+            np.add.at(self.sum, at, part)
+            self.square += np.bincount(at, weights=np.einsum("ij,ij->i", part, part), minlength=k)
+            if retire:
+                _native.serial("fissure_retire", _native.Source(raw_sl).ref)
+
+    def within(self, members):
+        n, total = self.n[members].sum(), self.sum[members].sum(axis=0)
+        return max(0.0, self.square[members].sum() - float(total @ total) / n) / n
+
+
+def coarsen(x, owner, count, coarse, z, contacts, sites=None, passage=None, seen_=None):
     """Merge the strongest contact without an interface until every contact shows one.
 
     The blocks ``z`` are pieces of the groups ``coarse``. Pieces of one group
@@ -566,7 +584,14 @@ def coarsen(x, owner, count, coarse, z, contacts, sites=None):
             tested[pair] = frame.contact(parts[i], parts[j], clock, *geometry[pair])
         return tested[pair]
 
+    def open_(forest, t):
+        """How open a single contact is."""
+        margin = contact(forest, t).margin
+        return margin if passage is None else margin + passage.between(*forest[t])
+
     def join(i, j, meeting, margin):
+        if passage is not None:
+            passage.join(i, j)
         merges.append((node[i], node[j], 0.0 if margin == 0.0 else margin))
         node[i] = k + len(merges) - 1
         generation[i] = k + len(merges)
@@ -594,8 +619,9 @@ def coarsen(x, owner, count, coarse, z, contacts, sites=None):
             # against the variance of the block: twice as much for any subset
             # of a product factor regardless of level count.
             walked = (1.0 - mass / everything) * walked_unit
-            within = (parts[b].trace - packed[members[b]].sum()) / parts[b].count
-            exits[generation[b]] = -math.inf if within <= 0.0 else math.log(2.0 * within / walked) if walked > 0.0 else math.inf
+            within = (parts[b].trace - packed[members[b]].sum()) / parts[b].count if seen_ is None else seen_.within(members[b])
+            closed = within <= 0.0 or walked == math.inf
+            exits[generation[b]] = -math.inf if closed else math.log(2.0 * within / walked) if walked > 0.0 else math.inf
         found = []
         rem = []
         for i, j in forest:
@@ -654,24 +680,56 @@ def coarsen(x, owner, count, coarse, z, contacts, sites=None):
         frame = blocks.frame(home)
         tested.clear()
         while True:
+            forest = _forest(links, volume, home if within else None)
+            if not forest:
+                break
+            if passage is not None:
+                # Velocity-clock exit sweep on intact view-proposed blocks before direct contact
+                # merges erase weaker orthogonal product factors.
+                fresh = [b for b in range(k) if members[b] is not None and generation[b] not in exits]
+                for b, (residual, conductance, walked_unit, mass) in zip(fresh, layout.mouths([members[b] for b in fresh]).tolist()):
+                    walked = (1.0 - mass / everything) * walked_unit
+                    within_b = (parts[b].trace - packed[members[b]].sum()) / parts[b].count if seen_ is None else seen_.within(members[b])
+                    closed = within_b <= 0.0 or walked == math.inf
+                    exits[generation[b]] = -math.inf if closed else math.log(2.0 * within_b / walked) if walked > 0.0 else math.inf
+                hy_sweep = []
+                for i, j in forest:
+                    m_ex = min(exits[generation[i]], exits[generation[j]])
+                    if m_ex > -math.inf:
+                        m_ex += _crowd(min(parts[i].count, parts[j].count), len(x))
+                    if m_ex >= 0.0:
+                        hy_sweep.append((i, j, m_ex))
+                if hy_sweep:
+                    into = list(range(k))
+                    for i, j, margin in hy_sweep:
+                        while into[i] != i:
+                            i = into[i]
+                        while into[j] != j:
+                            j = into[j]
+                        if i == j:
+                            continue
+                        join(i, j, _Meeting(parts[i], parts[j]), margin)
+                        into[j] = i
+                    continue
             # The strongest contact without an interface goes first.
-            forest = _forest(np.where(home[:, None] == home, links, 0.0) if within else links, volume)
-            found = next(((t, m) for t in range(len(forest)) if (m := contact(forest, t).margin) >= 0.0), None)
+            found = next(((t, m) for t in range(len(forest)) if (m := open_(forest, t)) >= 0.0), None)
             if found is not None:
                 t, margin = found
                 join(*forest[t], contact(forest, t).meeting, margin)
                 continue
             # Every single contact shows one. What leaks over all of them
             # together closes at once, so that no block decides for the next.
-            open_ = leaking(forest) if forest else []
-            if not open_:
+            sweep = leaking(forest)
+            if not sweep:
                 break
             into = list(range(k))
-            for i, j, margin in open_:
+            for i, j, margin in sweep:
                 while into[i] != i:
                     i = into[i]
                 while into[j] != j:
                     j = into[j]
+                if i == j:
+                    continue
                 join(i, j, _Meeting(parts[i], parts[j]), margin)
                 into[j] = i
         pairs += len(tested)

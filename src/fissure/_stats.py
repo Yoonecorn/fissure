@@ -885,7 +885,24 @@ def _frontier(links, volume, home):
             yield i, j
 
 
-def coarsen(x, dimension, owner, coarse, z, w, energy, variation, clock, spread=None):
+class _SeenPy:
+    """What the blocks look like where their contacts were found: their variance there."""
+
+    def __init__(self, rows, label):
+        k = int(label.max()) + 1
+        self.n = np.bincount(label, minlength=k).astype(float)
+        self.sum, self.square = np.zeros((k, rows.shape[1])), np.zeros(k)
+        for first in range(0, len(rows), 1 << 16):
+            part, at = np.asarray(rows[first:first + (1 << 16)], dtype=float), label[first:first + (1 << 16)]
+            np.add.at(self.sum, at, part)
+            self.square += np.bincount(at, weights=np.einsum("ij,ij->i", part, part), minlength=k)
+
+    def within(self, members):
+        n, total = self.n[members].sum(), self.sum[members].sum(axis=0)
+        return max(0.0, self.square[members].sum() - float(total @ total) / n) / n
+
+
+def coarsen(x, dimension, owner, coarse, z, w, energy, variation, clock, spread=None, passage=None, seen_=None, sites=None):
     """Merge the strongest contact without an interface until every contact shows one.
 
     Pieces ``z`` of one group of ``coarse`` meet first, in the frame of these
@@ -907,14 +924,18 @@ def coarsen(x, dimension, owner, coarse, z, w, energy, variation, clock, spread=
     count = np.bincount(owner, minlength=len(z)).astype(float)
     log_clock, everything = math.log(clock), volume.sum()
     packed = np.bincount(z, weights=np.zeros(len(z)) if spread is None else count * spread, minlength=k)
-    site_x = np.zeros((len(z), x.shape[1]), dtype=np.float64)
-    for chunk in tiles(len(owner), x.raw.shape[1]):
-        blk = x._normalized(chunk)
-        if x.axes is not None:
-            blk = blk @ x.axes
-        np.add.at(site_x, owner[chunk], blk)
-    site_x /= np.where(count > 0.0, count, 1.0)[:, None]
+    if sites is not None:
+        site_x = np.asarray(sites, dtype=np.float64)
+    else:
+        site_x = np.zeros((len(z), x.shape[1]), dtype=np.float64)
+        for chunk in tiles(len(owner), x.raw.shape[1]):
+            blk = x._normalized(chunk)
+            if x.axes is not None:
+                blk = blk @ x.axes
+            np.add.at(site_x, owner[chunk], blk)
+        site_x /= np.where(count > 0.0, count, 1.0)[:, None]
     inv_lam = _hy_inv_lam(site_x, w)
+    members = [[i] for i in range(k)]
     generation, node, merges = list(range(k)), list(range(k)), []
     tested, exits, pairs = {}, {}, 0
 
@@ -935,7 +956,7 @@ def coarsen(x, dimension, owner, coarse, z, w, energy, variation, clock, spread=
             others = np.setdiff1d(np.arange(len(z)), group[i])
             walked_unit, mass = _mouth(w, energy, group[i], others, inv_lam=inv_lam)
             walked = (1.0 - mass / everything) * walked_unit
-            within = (parts[i].trace() - packed[i]) / parts[i].count
+            within = (parts[i].trace() - packed[i]) / parts[i].count if seen_ is None else seen_.within(list(members[i]))
             exits[generation[i]] = -math.inf if within <= 0.0 else math.log(2.0 * within / walked) if walked > 0.0 else math.inf
         return exits[generation[i]]
 
@@ -948,11 +969,15 @@ def coarsen(x, dimension, owner, coarse, z, w, energy, variation, clock, spread=
         return least + _crowd(min(parts[i].count, parts[j].count), len(x))
 
     def join(i, j, margin):
+        if passage is not None:
+            passage.join(i, j)
         merges.append((node[i], node[j], 0.0 if margin == 0.0 else margin))
         node[i] = k + len(merges) - 1
         generation[i] = k + len(merges)
         group[i] = np.concatenate((group[i], group[j]))
         group[j] = None
+        members[i] = members[i] + members[j]
+        members[j] = None
         parts[i] = parts[i].join(parts[j])
         parts[j] = None
         volume[i] += volume[j]
@@ -978,15 +1003,29 @@ def coarsen(x, dimension, owner, coarse, z, w, energy, variation, clock, spread=
         frame = blocks.frame(home)
         tested.clear()
         while True:
-            # The strongest contact without an interface goes first.
             forest = list(_frontier(links, volume, home if within else np.zeros(k)))
-            found = next(((i, j, m) for i, j in forest if (m := contact(i, j).margin) >= 0.0), None)
+            if not forest:
+                break
+            if passage is not None:
+                hy_sweep = [(i, j, m) for i, j in forest if (m := open_(i, j)) >= 0.0]
+                if hy_sweep:
+                    into = list(range(k))
+                    for i, j, margin in hy_sweep:
+                        while into[i] != i:
+                            i = into[i]
+                        while into[j] != j:
+                            j = into[j]
+                        if i == j:
+                            continue
+                        join(i, j, margin)
+                        into[j] = i
+                    continue
+            found = next(((i, j, m) for i, j in forest if (m := (contact(i, j).margin if passage is None else contact(i, j).margin + passage.between(i, j))) >= 0.0), None)
             if found is not None:
                 join(*found)
                 continue
-            # What leaks over all contacts together closes at once.
             sweep = [(i, j, m) for i, j in forest if (m := open_(i, j)) >= 0.0]
-            if not sweep and forest:
+            if not sweep:
                 sweep = _unimodal_sweep_py(x, owner, z, group, forest)
             if not sweep:
                 break
@@ -996,6 +1035,8 @@ def coarsen(x, dimension, owner, coarse, z, w, energy, variation, clock, spread=
                     i = into[i]
                 while into[j] != j:
                     j = into[j]
+                if i == j:
+                    continue
                 join(i, j, margin)
                 into[j] = i
         pairs += len(tested)

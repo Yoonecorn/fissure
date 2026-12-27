@@ -212,8 +212,8 @@ class ExternalProjSort {
   };
 
   explicit ExternalProjSort(i64 run_cap) : run_cap_(std::max<i64>(4, run_cap)) {
-    fp_ = open_temp_file();
     buf_.reserve(static_cast<std::size_t>(run_cap_));
+    fp_ = open_temp_file();
   }
   ~ExternalProjSort() {
     if (fp_) std::fclose(fp_);

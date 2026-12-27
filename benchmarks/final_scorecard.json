@@ -29,14 +29,15 @@
       "N": 32472,
       "methods": {
         "fissure_cpu": {
-          "ari": 0.5524,
+          "ari": 0.5521,
           "gpu_cpu_ari": 1.0,
-          "k_pred": 43,
-          "nmi": 0.7435,
+          "k_pred": 45,
+          "nmi": 0.7427,
           "noise_frac": 0.0,
           "rare_f1": 0.8043,
-          "time_s": 1.95,
-          "macro_f1": 0.6969
+          "time_s": 4.73,
+          "macro_f1": 0.6903,
+          "k": 45
         },
         "fissure_gpu": {
           "ari": 0.5524,
@@ -119,14 +120,15 @@
       "N": 16382,
       "methods": {
         "fissure_cpu": {
-          "ari": 0.4157,
+          "ari": 0.416,
           "gpu_cpu_ari": 1.0,
-          "k_pred": 36,
-          "nmi": 0.693,
+          "k_pred": 39,
+          "nmi": 0.6941,
           "noise_frac": 0.0,
           "rare_f1": 0.4325,
-          "time_s": 0.9,
-          "macro_f1": 0.5969
+          "time_s": 2.54,
+          "macro_f1": 0.5974,
+          "k": 39
         },
         "fissure_gpu": {
           "ari": 0.4157,
@@ -215,8 +217,9 @@
           "nmi": 0.427,
           "noise_frac": 0.0,
           "rare_f1": 0.0216,
-          "time_s": 0.11,
-          "macro_f1": 0.2804
+          "time_s": 0.26,
+          "macro_f1": 0.2804,
+          "k": 4
         },
         "fissure_gpu": {
           "ari": 0.1695,
@@ -305,8 +308,9 @@
           "nmi": 0.9191,
           "noise_frac": 0.0,
           "rare_f1": 0.9286,
-          "time_s": 0.09,
-          "macro_f1": 0.9546
+          "time_s": 0.23,
+          "macro_f1": 0.9546,
+          "k": 8
         },
         "fissure_gpu": {
           "ari": 0.9382,
@@ -388,25 +392,25 @@
   "date": "2026-12-26",
   "dev_fissure_cpu": {
     "fmnist_70k": {
-      "ari": 0.4451,
+      "ari": 0.4452,
       "gpu_cpu_ari": 1.0,
-      "k_pred": 10,
+      "k_pred": 11,
       "nmi": 0.6591,
       "noise_frac": 0.0,
-      "time_s": 7.13,
-      "macro_f1": 0.6101,
-      "k": 10
+      "time_s": 6.83,
+      "macro_f1": 0.6102,
+      "k": 11
     },
     "heart_60k": {
-      "ari": 0.2348,
+      "ari": 0.2344,
       "gpu_cpu_ari": 1.0,
-      "k_pred": 54,
-      "nmi": 0.6,
+      "k_pred": 58,
+      "nmi": 0.5996,
       "noise_frac": 0.0,
-      "rare_f1": 0.3023,
-      "time_s": 6.34,
-      "macro_f1": 0.3135,
-      "k": 54
+      "rare_f1": 0.3018,
+      "time_s": 6.94,
+      "macro_f1": 0.3132,
+      "k": 58
     },
     "hierarchical_tree_30k": {
       "ari": 1.0,
@@ -420,35 +424,35 @@
       "time_s": 1.16
     },
     "hydra_22k": {
-      "ari": 0.6565,
+      "ari": 0.6557,
       "gpu_cpu_ari": 1.0,
-      "k_pred": 31,
-      "nmi": 0.8367,
+      "k_pred": 32,
+      "nmi": 0.836,
       "noise_frac": 0.0,
       "rare_f1": 0.607,
-      "time_s": 2.41,
-      "macro_f1": 0.6881,
-      "k": 31
+      "time_s": 2.52,
+      "macro_f1": 0.6876,
+      "k": 32
     },
     "immune_33k": {
-      "ari": 0.4376,
+      "ari": 0.4374,
       "gpu_cpu_ari": 1.0,
-      "k_pred": 40,
-      "nmi": 0.6968,
+      "k_pred": 41,
+      "nmi": 0.6964,
       "noise_frac": 0.0,
       "rare_f1": 0.7281,
-      "time_s": 3.18,
+      "time_s": 3.92,
       "macro_f1": 0.6006,
-      "k": 40
+      "k": 41
     },
     "mnist_70k": {
-      "ari": 0.9176,
+      "ari": 0.9186,
       "gpu_cpu_ari": 1.0,
       "k_pred": 10,
-      "nmi": 0.9049,
+      "nmi": 0.9059,
       "noise_frac": 0.0,
-      "time_s": 5.49,
-      "macro_f1": 0.9616,
+      "time_s": 5.29,
+      "macro_f1": 0.9621,
       "k": 10
     },
     "multiscale_imbalanced_40k": {
@@ -638,17 +642,22 @@
     "trachea_gse103354": {
       "D": 50,
       "N": 7193,
-      "ari": 0.8064,
+      "ari": 0.7127,
       "ionocyte_30refits_found": "30/30",
       "ionocyte_30refits_min_med": [
         0.72,
         0.762
       ],
       "ionocyte_f1": 0.7619,
-      "k_pred": 8,
+      "k_pred": 11,
       "neuroendocrine_f1": 0.8434,
       "nmi": 0.7485,
-      "tuft_f1": 0.8811
+      "tuft_f1": 0.8811,
+      "not_rerun_on_this_version": [
+        "nmi",
+        "ionocyte_30refits_found",
+        "ionocyte_30refits_min_med"
+      ]
     }
   },
   "hardware": {
@@ -886,7 +895,19 @@
       "min_k": 8
     }
   },
-  "version": "0.19.2",
+  "version": "0.20.0",
+  "accuracy_measured_on": {
+    "dev_fissure_cpu": "0.20.0",
+    "dev_fissure_gpu": "0.19.2 or earlier",
+    "blind_holdout.fissure_cpu": "0.20.0",
+    "blind_holdout.fissure_gpu": "0.19.2 or earlier",
+    "hierarchy_consistency": "0.20.0",
+    "megascale.atlas_1M_20cls_rare": "0.20.0",
+    "megascale.atlas_10M_20cls_rare": "0.20.0",
+    "megascale_gpu.null_1M_32d": "0.20.0",
+    "external_validation.trachea_gse103354": "0.20.0",
+    "note": "Accuracy and cluster counts only. Times and memory of the simulated inputs in these blocks were measured on 0.16.0."
+  },
   "open17_v0170": {
     "composite": 0.783219,
     "mean_ari": 0.75698,
@@ -1105,5 +1126,43 @@
     "rare50k_0p05pct_k": 6,
     "rare50k_0p05pct_ari": 0.9983,
     "weibull_0p65_shift8_preserved": "3/3 (K=75)"
+  },
+  "open17_v0200": {
+    "composite": 0.793176,
+    "mean_ari": 0.768503,
+    "mean_nmi": 0.806992,
+    "mean_macro_f1": 0.804032,
+    "mean_rare_f1": 0.597918,
+    "mean_k_error": 0.331708,
+    "cpu_8vcpu_total_wall_s": 32.352,
+    "l4_gpu_total_wall_s": 58.04,
+    "l4_gpu_vmhwm_mb": 943.61,
+    "l4_gpu_peak_vram_mb": 197.0,
+    "rare_5sets": {
+      "macosko2015_retina": 0.3129,
+      "davie2018_drosophila_57k": 0.4209,
+      "zheng2017_pbmc68k": 0.4143,
+      "zheng_facs_rare_0p2pct": 0.8763,
+      "zheng_facs_rare_0p5pct": 0.9652
+    }
+  },
+  "v0200_l4_hard8gib": {
+    "cg_limit_bytes": 8589934592,
+    "40M_x_50_null": {
+      "K": 1,
+      "wall_s": 41.05,
+      "vmhwm_gib": 2.783,
+      "vram_gib": 0.192,
+      "combined_gib": 2.975
+    },
+    "150M_x_50_40cls": {
+      "K": 40,
+      "exact_ari1": true,
+      "wall_s": 876.05,
+      "write_s": 161.1,
+      "vmhwm_gib": 6.746,
+      "vram_gib": 0.19,
+      "combined_gib": 6.937
+    }
   }
 }

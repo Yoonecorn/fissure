@@ -1093,3 +1093,121 @@ def test_v0192_unimodal_wide_column_parallel_branch_parity():
 
     assert float(np.max(np.abs(m_t1 - m_t4))) == 0.0
     assert np.all(np.isfinite(m_t4))
+
+
+def test_v0200_at_keeps_temporary_buffers_alive_asan_clean():
+    """Verify _native._at() keeps temporary numpy array references alive (preventing ASan
+    heap-use-after-free across Upright(asfortranarray), Source(float16).ref, and Projection(..., int32))."""
+    from fissure._native import _native, _support
+    rg = np.random.default_rng(20201)
+    # 1. Upright with non-C-contiguous Fortran buffer
+    A = np.asfortranarray(np.arange(64 * 64, dtype=np.float64).reshape(64, 64))
+    u = _native.Upright(A)
+    assert u.handle is not None
+    B = np.asfortranarray(rg.standard_normal((12, 64)))
+    out = _native.matmul(B, A)
+    assert out.shape == (12, 64) and np.allclose(out, B @ A, atol=1e-9)
+    del u
+    # 2. Source(float16).ref -> fissure_load (temporary float32 cast must stay alive)
+    X16 = np.zeros((500, 64), dtype=np.float16)
+    out16 = np.empty((500, 64), dtype=np.float64)
+    _native.call("fissure_load", _native.Source(X16).ref, out16)
+    assert np.all(out16 == 0.0)
+    # 3. Projection with int32 count (temporary int64 cast must stay alive)
+    X32 = np.ascontiguousarray(rg.standard_normal((64, 16)), dtype=np.float32)
+    r = _support.Rows(X32, None, False)
+    p = _native.Projection(r.measure, np.arange(64, dtype=np.uint16), np.ones(64, dtype=np.int32))
+    assert p.handle is not None
+    p.close()
+
+
+def test_v0200_completed_view_separation_invariance_and_parity(monkeypatch):
+    """Verify v0.20.0 completed held-out second look genuinely rescues a noisy 80D 4-cluster
+    mixture where full-D collapses (K_first == 1; fails with Group.worth=False and on v0.19.2),
+    maintains exact 1.000000 row/col/rotation/scale+shift/thread/Native==Python invariance,
+    preserves exact direct-sum independence under a +2 disconnected outlier component at +500,
+    predict()+pickle parity, post-ballot _leaf_mass_ == np.bincount(labels_), and fissure_forest."""
+    import pickle
+    from sklearn.metrics import adjusted_rand_score
+    from fissure import _view
+    from fissure._core import Fissure as PyFissure
+    from fissure._native import _native, _stats as ns
+
+    rg = np.random.default_rng(20200)
+    y = np.repeat(np.arange(4), 500)
+    X = rg.standard_normal((2000, 80))
+    centers = np.array([[2.8, 0.0], [-2.8, 0.0], [0.0, 2.8], [0.0, -2.8]], float)
+    X[:, :2] += centers[y]
+    X = X.astype(np.float32)
+
+    # Mutant guard: disabling Group.worth() (v0.19.2 behavior) collapses to K == 1!
+    with monkeypatch.context() as mp:
+        mp.setattr(_view.Group, "worth", lambda self: False)
+        assert Fissure("cpu").fit(X).n_clusters_ == 1
+
+    m0 = Fissure("cpu").fit(X)
+    assert m0.n_clusters_ == 4
+    assert adjusted_rand_score(y, m0.labels_) > 0.80
+
+    # Strict Euclidean isometry + permutation + affine + Pure-Python parity while Table._whole() splits!
+    rp = rg.permutation(len(X))
+    cp = rg.permutation(X.shape[1])
+    Q, _ = np.linalg.qr(rg.standard_normal((80, 80)))
+    m_rp = Fissure("cpu").fit(X[rp])
+    m_cp = Fissure("cpu").fit(X[:, cp])
+    m_rot = Fissure("cpu").fit((X @ Q).astype(np.float32))
+    m_sc = Fissure("cpu").fit((X * 37.5 + 123.4).astype(np.float32))
+    m_py = PyFissure("cpu").fit(X)
+
+    assert adjusted_rand_score(m0.labels_[rp], m_rp.labels_) == 1.0
+    assert adjusted_rand_score(m0.labels_, m_cp.labels_) == 1.0
+    assert adjusted_rand_score(m0.labels_, m_rot.labels_) == 1.0
+    assert adjusted_rand_score(m0.labels_, m_sc.labels_) == 1.0
+    assert adjusted_rand_score(m0.labels_, m_py.labels_) == 1.0
+
+    # Carbon R1 direct-sum probe: +2 disconnected outlier rows at +500 must NOT collapse main component!
+    X_out = rg.standard_normal((2, 80)).astype(np.float32)
+    X_out[:, 0] += 500.0
+    X_cat = np.vstack([X, X_out])
+    m_cat = Fissure("cpu").fit(X_cat)
+    m_cat_py = PyFissure("cpu").fit(X_cat)
+    assert m_cat.n_clusters_ == 5 and m_cat_py.n_clusters_ == 5
+    assert adjusted_rand_score(m0.labels_, m_cat.labels_[:len(X)]) == 1.0
+    assert adjusted_rand_score(m_cat.labels_, m_cat_py.labels_) == 1.0
+
+    # 1 vs 4 thread exact parity + predict()/pickle zero drift!
+    old_th = _native.threads
+    try:
+        _native.threads = lambda: 1
+        m_t1 = Fissure("cpu").fit(X)
+        _native.threads = lambda: 4
+        m_t4 = Fissure("cpu").fit(X)
+    finally:
+        _native.threads = old_th
+    assert adjusted_rand_score(m_t1.labels_, m_t4.labels_) == 1.0
+    m_rt = pickle.loads(pickle.dumps(m0))
+    assert np.array_equal(m0.predict(X[:200]), m_rt.predict(X[:200]))
+
+    # Exact C++20 fissure_forest vs reference Python Kruskal parity (including home filter & exact ties)!
+    k = 18
+    A = rg.uniform(0.0, 1.0, (k, k))
+    A = 0.5 * (A + A.T)
+    np.fill_diagonal(A, 0.0)
+    A[A < 0.45] = 0.0
+    A[0, 3] = A[3, 0] = A[1, 4] = A[4, 1] = 0.75
+    vol = np.full(k, 10.0)
+    home = np.array([i % 3 for i in range(k)], dtype=np.int32)
+    for use_home in (None, home):
+        got = ns._forest(A, vol, use_home)
+        M = np.where(use_home[:, None] == use_home, A, 0.0) if use_home is not None else A
+        ii, jj = np.nonzero(np.triu(M, 1))
+        sc = M[ii, jj] / np.sqrt(vol[ii] + vol[jj])
+        par = list(range(k))
+        def rt(a):
+            while a != par[a]: par[a] = par[par[a]]; a = par[a]
+            return a
+        exp = []
+        for t in np.lexsort((jj, ii, -sc)):
+            a, b = rt(int(ii[t])), rt(int(jj[t]))
+            if a != b: par[a] = b; exp.append((int(ii[t]), int(jj[t])))
+        assert got == exp

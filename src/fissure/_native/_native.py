@@ -135,7 +135,7 @@ def threads():
 
 
 def _at(a):
-    """Address of an array. The pointer keeps the array alive, so a temporary may be passed."""
+    """Address of an array, keeping a ctypes back-reference so temporary arrays cannot be freed mid-call."""
     return None if a is None else a.ctypes.data_as(c_void_p)
 
 
@@ -182,6 +182,10 @@ class Source:
         self._keep = data, ptr, col
         self._c = _Source(_at(data), n, self.d, *strides, _at(ptr), _at(col), None, _at(table), None, None, 1.0,
                           _DTYPES[data.dtype], device)
+        self._c._refs = (data, ptr, col, table)
+        self._c._index_ref = None
+        self._c._loc_ref = None
+        self._c._col_ref = None
         self._take(index)
         self.relocate(np.zeros(self.d) if origin is None else origin, unit, np.zeros(self.d) if mean is None else mean)
 
@@ -189,6 +193,7 @@ class Source:
         self.index = index
         self.n = self._c.n = self.raw.shape[0] if index is None else len(index)
         self._c.index = None if index is None else index.ctypes.data
+        self._c._index_ref = index
 
     @property
     def narrow(self):
@@ -199,12 +204,17 @@ class Source:
     def relocate(self, origin, unit, mean):
         self.origin, self.unit, self.mean = origin, unit, mean
         self._c.origin, self._c.unit, self._c.mean = origin.ctypes.data, unit, mean.ctypes.data
+        self._c._loc_ref = (origin, mean)
 
     def _view(self):
         # Not copy.copy: that goes through __reduce__, which gathers the rows.
         other = object.__new__(Source)
         other.__dict__.update(self.__dict__)
         other._c = type(self._c).from_buffer_copy(self._c)
+        other._c._refs = self._c._refs
+        other._c._index_ref = self._c._index_ref
+        other._c._loc_ref = self._c._loc_ref
+        other._c._col_ref = self._c._col_ref
         return other
 
     def select(self, rows):
@@ -219,6 +229,7 @@ class Source:
         other._columns = np.ascontiguousarray(columns, dtype=np.uint32)
         other.d = other._c.d = len(columns)
         other._c.columns = other._columns.ctypes.data
+        other._c._col_ref = other._columns
         other.relocate(self.origin[columns], self.unit, self.mean[columns])
         return other
 
@@ -537,6 +548,31 @@ class Contacts:
             raise MemoryError("Not enough memory to contract the contact graph.")
         return ptr, col[:size].copy(), w[:size].copy()
 
+    def surroundings(self, place):
+        """Mean place of the contacts of every site and their weight, itself left out, and the squared error of that mean."""
+        mean, mass, noise = np.empty_like(place), np.empty(self.n), np.empty(self.n)
+        call("fissure_surroundings", self.n, self.ptr, self.col, self.w, place, place.shape[1], mean, mass, noise)
+        return mean, mass, noise
+
+    def strides(self, place, mean, mass, labels):
+        """Sums over the contacts between every two labels."""
+        k = int(labels.max()) + 1
+        sums = np.empty((4, k, k))
+        call("fissure_strides", self.n, self.ptr, self.col, self.w, place, place.shape[1], mean, mass,
+             np.ascontiguousarray(labels, dtype=np.int32), k, sums)
+        return sums
+
+    def leads(self, labels, k=None):
+        """Sums over the contacts between every two labels of cross-label shares."""
+        k = int(labels.max()) + 1 if k is None else k
+        sums = np.empty((2, k, k))
+        call("fissure_leads", self.n, self.ptr, self.col, self.w, np.ascontiguousarray(labels, dtype=np.int32), k, sums)
+        return sums
+
+    def ballot(self, sites, rows, near, width, k, label, owner):
+        """Give every row the site that speaks for it."""
+        call("fissure_ballot", self.n, self.ptr, self.col, sites.ref, rows.ref, self.count, near, width, k, np.ascontiguousarray(label, dtype=np.int32), owner)
+
     def arrange(self, labels, sites=None):
         """A layout with one contiguous range of sites per label."""
         return Arrangement(self, np.ascontiguousarray(labels, dtype=np.int32), sites=sites)
@@ -582,3 +618,12 @@ class Arrangement:
         start = np.zeros(len(sets) + 1, np.int64)
         np.cumsum([len(s) for s in sets], out=start[1:])
         return start, np.array([b for s in sets for b in s], np.int32)
+
+
+def settle(place, weight, label):
+    """Exact weighted Ward/Lloyd refinement in C++20 with O(k*d) memory."""
+    out = np.empty(len(label), dtype=np.int64)
+    call("fissure_settle", np.ascontiguousarray(place, dtype=np.float64),
+         np.ascontiguousarray(weight, dtype=np.float64), len(label), place.shape[1],
+         np.ascontiguousarray(label, dtype=np.int64), out)
+    return out

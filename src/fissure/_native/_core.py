@@ -9,17 +9,19 @@ import operator
 import os
 import threading
 import tempfile
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import warnings
+from ctypes import byref
 from typing import Optional, Tuple
 
 import numpy as np
 
-from .._parts import Part, assemble, level, name
+from .. import _view
+from .._parts import assemble, elsewhere, moved, names
 from . import _native
 from ._device import resolve_device
 from ._graph import contacts, query, shell
-from ._stats import coarsen, dense
+from ._stats import _Seen, coarsen, dense
 from ._support import _TILE, CAPACITY, Rows, quadrature, tiles
 
 
@@ -398,111 +400,214 @@ def _compose_components(children, origin, unit, mean):
     )
 
 
-def _pass(x, owner, count, graph, sites=None):
-    """Propose and merge once. Lets go of the working space of the rows."""
-    coarse = graph.propose()
-    proposal = graph.refine(coarse)
-    try:
-        return (proposal, *coarsen(x, owner, count, coarse, proposal, graph, sites=sites))
-    finally:
-        for space in (x.blocks, x.store, x.projection):
-            if space is not None:
-                space.close()
-        # Blocks point back at their rows. Break the cycle before the
-        # next table needs this space for its input.
-        x._held.clear()
+class _Group(_view.Group):
+    """One group of a table on the compiled kernels."""
+
+    matmul, eigh, settle = staticmethod(_native.matmul), staticmethod(_native.eigh), staticmethod(_native.settle)
+
+    def __init__(self, table, ids, rows):
+        whole = ids is None
+        self.table, self.rows, self.ids = table, rows, ids
+        self.graph = table.graph if whole else table.graph.among(ids, 1.0)
+        self.owner = table.owner if whole else table.within(ids, rows)
+        self.sites = table.sites if whole else table.sites.select(ids)
+        self.spread = table.spread if whole or table.spread is None else table.spread[ids]
+        self.weight = table.count if whole else table.count[ids]
+        pieces = table.pieces if whole else self.graph.propose()
+        pts = self.sites.load()
+        sc = self.sites.unit / table.x.source.unit
+        if sc != 1.0:
+            pts *= sc
+        super().__init__(pts, self.weight, pieces)
+
+    def walk(self, ids):
+        spread = None if self.spread is None else self.spread[ids]
+        graph = contacts(self.sites.select(ids), self.weight[ids], max(1, min(self.rank, len(ids) - 1)), spread)[0]
+        self.half = graph
+        return np.unique(graph.propose(), return_inverse=True)[1]
+
+    def see(self, axes, shift):
+        table, n, (d, q) = self.table, len(self.owner), axes.shape
+        source, spill = table.x.source, table.mapped and 4 * n * q > _native.RowStore.capacity
+        with tempfile.TemporaryFile() if spill else nullcontext() as file:
+            rows = None if spill else np.empty((n, q), np.float32)
+            for part in tiles(n, max(d, q)):
+                block = np.empty((part.stop - part.start, q))
+                some = np.arange(part.start, part.stop, dtype=np.uint32) if self.rows is None else self.rows[part]
+                _native.call("fissure_read", byref(_native.Measure(source.select(some), None, axes)), block)
+                block = (block - shift[self.owner[part]]).astype(np.float32)
+                if not spill:
+                    rows[part] = block
+                elif file.write(memoryview(block)) != block.nbytes:
+                    raise OSError("Incomplete store of a view.")
+                if table.mapped:
+                    _native.serial("fissure_retire", _native.Source(source.raw[int(some[0]):int(some[-1]) + 1]).ref)
+            if spill:
+                file.flush()
+                rows = np.memmap(file, dtype=np.float32, mode="r", shape=(n, q))
+            x = Rows(rows, None, table.device, pages=spill)
+            sites, owner, count, spread = quadrature(x)
+            graph = contacts(sites, count, len(x.span()), spread)[0] if len(sites) > 1 else None
+            if graph is None:
+                label = np.zeros(1, np.int32)
+            else:
+                # The view tells who touches whom; places, spreads and motions stay those in all directions.
+                coarse = graph.propose()
+                proposal = graph.refine(coarse)
+                seen_ = _Seen(rows, proposal[owner], retire=spill)
+                seen_.square /= x.source.unit ** 2
+                seen_.sum /= x.source.unit
+                if spread is not None:
+                    seen_.square -= np.bincount(proposal, weights=np.asarray(count) * spread, minlength=len(seen_.square))
+                with table.open(self.ids, self.rows, own=False) as full:
+                    label = coarsen(full.x, owner, count, coarse, proposal, graph, sites.load(), None, seen_)[0]
+            for space in (x.blocks, x.store, x.projection):
+                if space is not None:
+                    space.close()
+            x._held.clear()
+            del graph, sites, x, rows
+        votes = np.zeros((len(shift), int(label.max()) + 1), np.int64)
+        for part in tiles(n, 1):
+            at = self.owner[part].astype(np.int64) * votes.shape[1] + label[owner[part]]
+            votes += np.bincount(at, minlength=votes.size).reshape(votes.shape)
+        return votes.argmax(axis=1)
+
+    def around(self, place):
+        return self.graph.surroundings(place)
+
+    def contacts(self):
+        return self.graph.w, self.graph.col, self.graph.ptr
+
+    def strides(self, place, mean, mass, part):
+        return self.graph.strides(place, mean, mass, part)
+
+    def leads(self, part, k=None):
+        return self.graph.leads(part, k)
 
 
-def _settle(array, index, device, x, owner, count, graph, z, sites_all=None):
-    """Fit every group of the first pass on its own, until every piece stays whole.
+class _Table(_view.Table):
+    """Some rows of a matrix on the compiled kernels."""
 
-    What holds for a table has to hold for each of its groups, on its own
-    rows and its own contacts. Returns the parts and the pairs tested.
-    """
-    k, d = int(z.max()) + 1, array.shape[1]
-    start, item = np.empty(k + 1, np.int64), np.empty(len(owner), np.uint32)
-    _native.serial("fissure_partition", len(owner), owner, np.ascontiguousarray(z, np.int32), k, start, item)
-    origin, unit, mean = x.source.origin, x.source.unit, x.source.mean
-    mapped = index is None and _native.RowStore.mapped(array)
+    def __init__(self, array, index, device, pages, x, values, sites, owner, count, spread, graph, top):
+        self.array, self.index, self.device, self.pages = array, index, device, pages
+        self.x, self.sites, self.owner, self.count, self.spread, self.graph = x, sites, owner, count, spread, graph
+        self.frame, self.square = (x.source.origin, x.source.unit, x.source.mean), float(values.sum())
+        self.top = self.frame if top is None else top
+        self.mapped = pages and index is None and _native.RowStore.mapped(array)
 
-    def alone(path, sites, rows):
-        """The part that these rows are, or else the groups that they split into, and the pairs tested."""
-        row_ids = rows if index is None else index[rows]
-        paged_sub = mapped and len(rows) * array.itemsize * d > _native.RowStore.capacity
-        sub_file = None
+    def merge(self, part=None, passage=None):
+        x = self.x
         try:
-            if paged_sub:
-                if int(rows[-1]) - int(rows[0]) + 1 == len(rows):
-                    sub_array = array[int(rows[0]):int(rows[-1]) + 1]
-                else:
-                    sub_file = tempfile.TemporaryFile()
-                    stride = array.itemsize * d
-                    width = max(1, _TILE // stride)
-                    first = 0
-                    while first < len(rows):
-                        begin = int(rows[first])
-                        last = np.searchsorted(rows, np.uint32(min(begin + width, _native.OWN)))
-                        part = array[begin:int(rows[last - 1]) + 1]
-                        try:
-                            batch = part if last - first == len(part) else part[rows[first:last] - begin]
-                            if sub_file.write(memoryview(batch)) != batch.nbytes:
-                                raise OSError("Incomplete settle row store.")
-                        finally:
-                            _native.serial("fissure_retire", _native.Source(part).ref)
-                        first = last
-                    sub_file.flush()
-                    sub_array = np.memmap(sub_file, dtype=array.dtype, mode="r", shape=(len(rows), d))
-                own = Rows(sub_array, None, device, pages=True)
-            else:
-                own = Rows(array, row_ids, device, pages=False)
-            local = np.searchsorted(sites, owner[rows]).astype(owner.dtype)
-            values = own.span()
-            if len(sites) == 1:
-                proposal, label, merges, pairs = np.zeros(1, np.int32), np.zeros(1, np.int32), [], 0
-            else:
-                sub_sites = sites_all[sites] if sites_all is not None else None
-                proposal, label, pairs, merges, *_ = _pass(own, local, count[sites], graph.among(sites, (unit / own.source.unit) ** 2), sites=sub_sites)
-            n, scale = len(rows), own.source.unit / unit
-            centre = (own.source.mean * own.source.unit + (own.source.origin - origin)) / unit - mean
-            error = scale * scale * float(values.sum()) / (n * (n - 1.0)) if n > 1 else 0.0
+            if self.graph is None:  # a single site
+                z = np.zeros(1, np.int32)
+                return z, z, z, 0, [], np.zeros(1)
+            coarse = self.graph.propose() if part is None else np.ascontiguousarray(part, np.int32)
+            proposal = self.graph.refine(coarse) if part is None else coarse
+            z, tested, merges, *_, reach = coarsen(x, self.owner, self.count, coarse, proposal, self.graph, self.sites.load(), passage)
+            return coarse, proposal, z, tested, merges, reach
         finally:
-            if sub_file is not None:
-                sub_file.close()
-        groups = int(label.max()) + 1
-        if groups > 1:
-            home = label[local]
-            return None, [(path + (g,), sites[label == g], rows[home == g]) for g in range(groups)], pairs
-        return Part(sites, path[0], n, centre, error, proposal, merges), [], pairs
+            # Lets go of the working space of the rows.
+            for space in (x.blocks, x.store, x.projection):
+                if space is not None:
+                    space.close()
+            # Blocks point back at their rows. Break the cycle before the
+            # next table needs this space for its input.
+            x._held.clear()
 
-    def memory(sites, rows):
-        r_arr = np.asarray(rows)
-        base = _memory(np.asarray(sites), d) + (48 * r_arr if device else 0)
-        if mapped:
-            base = base + np.where(r_arr * (array.itemsize * d) > _native.RowStore.capacity, 3 * _native.RowStore.capacity, 0)
-        return base
+    def touching(self, label):
+        return self.graph.quotient(label)[:2]
 
-    todo = [((g,), np.flatnonzero(z == g), item[start[g]:start[g + 1]]) for g in range(k)]
-    parts, tested = {}, 0
-    while todo:
-        found = [None] * len(todo)
+    def fallen(self):
+        return np.zeros(1, np.int32) if self.graph is None else self.graph.components()[1]
 
-        def fit(job):
-            found[job] = alone(*todo[job])
+    def view(self, ids, rows):
+        return _Group(self, ids, rows)
 
-        need = memory([len(sites) for _, sites, _ in todo], [len(rows) for _, _, rows in todo])
-        room = memory(len(z), len(owner))
-        if mapped:
+    def within(self, ids, rows):
+        """The site of some rows, counted among some of the sites."""
+        return np.searchsorted(ids, self.owner[rows]).astype(self.owner.dtype)
+
+    def where(self, ids):
+        return (self.sites if ids is None else self.sites.select(ids)).load()
+
+    def split(self, label, ids, rows):
+        owner, k = self.owner if ids is None else self.within(ids, rows), int(label.max()) + 1
+        start, item = np.empty(k + 1, np.int64), np.empty(len(owner), np.uint32)
+        _native.serial("fissure_partition", len(owner), owner, np.ascontiguousarray(label, np.int32), k, start, item)
+        own = [np.flatnonzero(label == g) for g in range(k)]
+        if ids is not None:
+            item, own = rows[item], [ids[sites] for sites in own]
+        return [(sites, item[start[g]:start[g + 1]]) for g, sites in enumerate(own)]
+
+    @contextmanager
+    def open(self, ids, rows, own):
+        array, index, whole = self.array, self.index, ids is None
+        if not whole:
+            index = rows if index is None else index[rows]
+        spill = self.mapped and len(self.owner if whole else rows) * array.itemsize * array.shape[1] > _native.RowStore.capacity
+        apart = spill and not whole and int(rows[-1]) - int(rows[0]) + 1 != len(rows)
+        with tempfile.TemporaryFile() if apart else nullcontext() as file:
+            if apart:
+                self._copy(rows, file)
+                array = np.memmap(file, dtype=array.dtype, mode="r", shape=(len(rows), array.shape[1]))
+            elif spill and not whole:
+                array = array[int(rows[0]):int(rows[-1]) + 1]
+            index = None if spill else index
+            x = Rows(array, index, self.device, pages=spill)
+            values, length = x.span(), (self.x.source.unit / x.source.unit) ** 2
+            owner, sites, count, spread, graph = self.owner, self.sites, self.count, self.spread, self.graph
+            if not whole:
+                owner, sites, count = self.within(ids, rows), sites.select(ids), count[ids]
+                spread = None if spread is None else spread[ids]
+                if len(ids) == 1:
+                    graph = None
+                elif own:
+                    graph = contacts(sites, count, len(values), spread)[0].among(np.arange(len(ids)), (sites.unit / x.source.unit) ** 2)
+                else:
+                    graph = graph.among(ids, length)
+            yield _Table(array, index, self.device, self.pages, x, values, sites, owner, count, spread, graph, self.top)
+
+    def _copy(self, rows, file):
+        """Write some rows of a mapped matrix one after the other."""
+        width, first = max(1, _TILE // (self.array.itemsize * self.array.shape[1])), 0
+        while first < len(rows):
+            begin = int(rows[first])
+            last = np.searchsorted(rows, np.uint32(min(begin + width, _native.OWN)))
+            part = self.array[begin:int(rows[last - 1]) + 1]
+            try:
+                batch = part if last - first == len(part) else part[rows[first:last] - begin]
+                if file.write(memoryview(batch)) != batch.nbytes:
+                    raise OSError("Incomplete settle row store.")
+            finally:
+                _native.serial("fissure_retire", _native.Source(part).ref)
+            first = last
+        file.flush()
+
+    def _need(self, sites, rows):
+        """Working memory of groups with so many sites and rows."""
+        d = self.array.shape[1]
+        base = _memory(sites, d) + (48 * rows if self.device else 0)
+        if not self.mapped:
+            return base + 4 * d * rows  # a view
+        return base + np.where(rows * (self.array.itemsize * d) > _native.RowStore.capacity, 3 * _native.RowStore.capacity, 0)
+
+    def together(self, work, jobs):
+        found = [None] * len(jobs)
+
+        def run(job):
+            found[job] = work(*jobs[job])
+
+        if len(jobs) == 1:
+            return [work(*jobs[0])]
+        need = self._need(np.array([len(ids) for ids, *_ in jobs]), np.array([len(rows) for _, rows, *_ in jobs]))
+        room = self._need(len(self.count), len(self.owner))
+        if self.mapped:
             avail = _available_memory()
             if avail is not None:
                 room = min(room, max(int(need.min()), avail // 2))
-        _fit_together(fit, need, room, device)
-        paths, todo = [path for path, *_ in todo], []
-        for path, (part, more, pairs) in zip(paths, found):
-            tested += pairs
-            todo += more
-            if part is not None:
-                parts[path] = part
-    return [parts[path] for path in sorted(parts)], tested
+        _fit_together(run, need, room, self.device)
+        return found
+
 
 def _read(array, rows):
     """A few raw rows as binary64."""
@@ -772,12 +877,16 @@ class Fissure:
         self.__dict__.update(model.__dict__)
         return self
 
-    def _fit(self, array, index, *, pages=True):
-        """Fit the rows of ``array`` listed in ``index`` (all rows when None)."""
+    def _fit(self, array, index, *, pages=True, others=()):
+        """Fit the rows of ``array`` listed in ``index`` (all rows when None).
+
+        ``others`` are the components that this one was found among: their
+        frame, what ``elsewhere`` tells of them, and the number of this one.
+        """
         x = Rows(array, index, self._device_resolved_ == "cuda", pages=pages)
         sites, owner, count, spread = quadrature(x)
         n = len(x)
-        self._origin_, self._scale_, self._mean_ = x.source.origin, x.source.unit, x.source.mean
+        self._origin_, self._scale_, self._mean_ = frame = x.source.origin, x.source.unit, x.source.mean
         self._sites, self._counts_ref = sites, count
         sites = sites.compact()
         self._digest = sites.digest() if self._sites.raw is array else None
@@ -791,44 +900,54 @@ class Fissure:
             self.labels_ = np.zeros(n, dtype=np.int32)
             return self
 
-        dimension = len(x.span())
+        values = x.span()
         if x.store is not None and not x.external:
             x.store.close()
             x.store = None
-        graph, self._k_ref, self._rho_ref, self._tau2_ref = contacts(sites, count, dimension, spread)
+        graph, self._k_ref, self._rho_ref, self._tau2_ref = contacts(sites, count, len(values), spread)
         n_cc, cc = graph.components()
         if n_cc > 1:
             # Exact direct-sum decomposition of a disconnected reversible
             # Markov chain: each connected component has zero transition
             # rate to all others and is inferred on its own support.
-            del x, graph, spread
+            del x, graph
             component = _canonical_order(cc, sites, count)[0][cc]
             paged = pages and index is None and _native.RowStore.mapped(array)
             separate = paged and len(owner) * np.dtype(np.uint32).itemsize > _native.RowStore.capacity
             with tempfile.TemporaryFile() if separate else nullcontext() as file:
                 members = _ComponentRows(owner, component, n_cc, file)
                 del owner
-                return self._fit_components(array, index, members, component, paged)
+                return self._fit_components(array, index, members, component, paged, ())
 
-        sites_arr = sites.load()
-        proposal, z, tested, merges, links, volume, reach = _pass(x, owner, count, graph, sites=sites_arr)
-        if len(volume) > 1:
-            parts, more = _settle(array, index, self._device_resolved_ == "cuda", x, owner, count, graph, z, sites_all=sites_arr)
-            tested += more
-            touching = graph.quotient(name(parts, len(z)))[:2]
-            z, proposal, merges = assemble(parts, *level(parts, *touching, reach), len(z))
-            links, volume = dense(graph.quotient(z))
+        device = self._device_resolved_ == "cuda"
+        table = _Table(array, index, device, pages, x, values, sites, owner, count, spread, graph, None)
+        families, tested = table.leaves([(moved(told, there, frame), c) for there, told, c in others], False)
+        z, proposal, merges = assemble(*names(families), len(count))
+        links, volume = dense(graph.quotient(z))
         candidates = int(proposal.max()) + 1
-        del graph, x
-        z, tree, mass, centres, scores = _hierarchy(z, sites, count, links, volume)
+        if self._is_megascale and z.max() > 0:
+            self._ask(x.source, table.mapped, sites, graph, z, owner)
+            row_count = np.bincount(owner, minlength=len(count)).astype(np.int64)
+        else:
+            row_count = count
+        del graph, x, table
+        z, tree, mass, centres, scores = _hierarchy(z, sites, row_count, links, volume)
         self._report(n, candidates, tested, z, tree, mass, centres, scores)
         self.labels_ = z[owner]
-        fine, joins, margins, centres = _fine_hierarchy_full(proposal, merges, sites, count)
+        fine, joins, margins, centres = _fine_hierarchy_full(proposal, merges, sites, row_count)
         if fine is not None:
             self._candidate_labels_ref, self._candidate_joins, self._cand_margins_ = fine, joins, margins
             self._cand_centres_raw_ = self._raw(centres)
             self._candidate_labels = fine.astype(np.min_scalar_type(candidates - 1))[owner]
         return self
+
+    def _ask(self, rows, mapped, sites, graph, z, owner):
+        """Where a site stands for many rows, let each of them adopt the site that speaks for it."""
+        for part in tiles(len(owner), rows.d) if mapped else (slice(0, len(owner)),):
+            some = rows.select(np.arange(part.start, part.stop, dtype=np.uint32)) if mapped else rows
+            graph.ballot(sites, some, self._rho_ref**2, self._tau2_ref, self._k_ref, z, owner[part])
+            if mapped:
+                _native.serial("fissure_retire", _native.Source(rows.raw[part]).ref)
 
     @property
     def _X_ref(self):
@@ -879,7 +998,7 @@ class Fissure:
         for child in self._children or ():
             child._reindex(packed, array, rows)
 
-    def _fit_staged(self, array, rows, staged, first):
+    def _fit_staged(self, array, rows, staged, first, others):
         shape = len(rows), array.shape[1]
         stride = array.itemsize * shape[1]
         offset = int(first) * stride
@@ -888,10 +1007,10 @@ class Fissure:
         else:
             packed = np.empty(shape, dtype=array.dtype)
             _native.serial("fissure_unstage", staged.fileno(), offset, packed.nbytes, packed)
-        self._fit(packed, None)
+        self._fit(packed, None, others=others)
         self._reindex(packed, array, rows)
 
-    def _fit_page(self, array, rows):
+    def _fit_page(self, array, rows, others):
         """Rows are in increasing input order by construction of the partition."""
         d = array.shape[1]
         shape = (len(rows), d)
@@ -901,7 +1020,7 @@ class Fissure:
         if spill and int(rows[-1]) - int(rows[0]) + 1 == len(rows):
             # An entire contiguous interval is already a stable file view.
             packed = array[int(rows[0]):int(rows[-1]) + 1]
-            self._fit(packed, None)
+            self._fit(packed, None, others=others)
             self._reindex(packed, array, rows)
             return
         with tempfile.TemporaryFile() if spill else nullcontext() as file:
@@ -925,10 +1044,10 @@ class Fissure:
             if spill:
                 file.flush()
                 packed = np.memmap(file, dtype=array.dtype, mode="r", shape=shape)
-            self._fit(packed, None)
+            self._fit(packed, None, others=others)
             self._reindex(packed, array, rows)
 
-    def _fit_components(self, array, index, members, component, paged):
+    def _fit_components(self, array, index, members, component, paged, others):
         """Fit every disconnected component on its own rows and join the hierarchies."""
         start, item = members.start, members.item
         n, n_cc = len(item), len(start) - 1
@@ -937,12 +1056,13 @@ class Fissure:
         def fit(c):
             rows = item[start[c]:start[c + 1]]
             children[c]._device_resolved_ = self._device_resolved_
+            among = () if not others else (*others[:-1], (*others[-1], c))
             if staged is not None:
-                children[c]._fit_staged(array, rows, staged, start[c])
+                children[c]._fit_staged(array, rows, staged, start[c], among)
             elif paged:
-                children[c]._fit_page(array, rows)
+                children[c]._fit_page(array, rows, among)
             else:
-                children[c]._fit(array, rows if index is None else index[rows])
+                children[c]._fit(array, rows if index is None else index[rows], others=among)
             members.hold(c, rows, children[c])
 
         # Room for one connected table and the graph of a second: while one is cut

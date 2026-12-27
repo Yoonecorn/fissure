@@ -6,8 +6,10 @@
 
 Nothing is typed in by hand. Numbers come from three places:
 
-* final_scorecard.json   FISSURE results of this release (next to this script). If the metrics file of
-                         the release is found (--metrics), a result given in both must be the same.
+* final_scorecard.json   FISSURE results of this release (next to this script), fitted on the CPU. If the
+                         metrics file of the release is found (--metrics), a result given in both must be
+                         the same. Its accuracy_measured_on names the release each block was last run on,
+                         and plate 1 is only drawn if every block it shows was run on this one.
 * baselines_dev.json     Leiden, Louvain, PhenoGraph and HDBSCAN on the same inputs
 * the release table      the last release that was timed run by run against the one before it and given
                          the full set of tables without structure. The full table is read when it is
@@ -264,8 +266,11 @@ MAPPED = {"megascale.connected_100M_50_mmap": "connected_100M_50", "readme.atlas
 HUNDRED = [("connected_100M_50", "connected_100M_50_l4_3rep", "One connected\ncloud"),
            ("atlas_100M_50", "atlas_100M_50_l4_grouped40", "40 separate\ngroups")]      # table name, scorecard name, label
 
-SPIKED = [("zheng_facs_rare_0p5pct", "Blood cells spiked at 0.5%"), ("zheng_facs_rare_0p2pct", "Blood cells spiked at 0.2%")]
-DENSE = [("zheng2017_pbmc68k", "blood"), ("davie2018_drosophila_57k", "fly brain"), ("macosko2015_retina", "mouse retina")]
+SPIKED = [("zheng_facs_rare_0p5pct", "Blood, spiked at 0.5%"), ("zheng_facs_rare_0p2pct", "Blood, spiked at 0.2%")]
+DENSE = [("davie2018_drosophila_57k", "Fly brain atlas"), ("zheng2017_pbmc68k", "Blood atlas"), ("macosko2015_retina", "Mouse retina atlas")]
+# Scorecard blocks behind panels A and C to F of plate 1.
+PLATE1 = ("dev_fissure_cpu", "blind_holdout.fissure_cpu", "hierarchy_consistency", "megascale_gpu.null_1M_32d",
+          "megascale.atlas_1M_20cls_rare", "megascale.atlas_10M_20cls_rare", "external_validation.trachea_gse103354")
 COUNTS = [m.format(n=n) for _, n, ms in FALSE_SPLITS for m in ms]
 SINGLE = COUNTS + [k + ".rare_f1" for k, _ in SPIKED] + ["ood_5pair_auroc", "packed_predict.mix_500k_20k.ood_auroc"]
 
@@ -326,32 +331,41 @@ def summarise(table, earlier=None):
 
 
 def open_suite(score):
-    """This release on the 17 open single-cell sets, kept in the scorecard under a key that names the release.
+    """This release and the one before it on the 17 open single-cell sets: (rare-type F1, the same, earlier release).
 
-    Its rare_5sets are the five of them that have cell types under 1% of the cells.
+    The scorecard keeps each release under a key that names it. The rare_5sets are the five of the 17 sets that have
+    cell types under 1% of the cells.
     """
-    return score["open17_v" + score["version"].replace(".", "")]
+    names = sorted((k for k, v in score.items() if k.startswith("open17_v") and "rare_5sets" in v),
+                   key=lambda k: int(k[len("open17_v"):]))
+    at = names.index("open17_v" + score["version"].replace(".", ""))
+    d = names[at - 1][len("open17_v"):]
+    return score[names[at]]["rare_5sets"], score[names[at - 1]]["rare_5sets"], f"{d[0]}.{d[1:-1]}.{d[-1]}"
 
 
 def agree(score, base, table):
     """Stop if a result is given in both files and differs."""
     value, mine = {m["name"]: m["head"] for m in table["metrics"]}, {}
+    value.update({"earlier." + m["name"]: m["base"] for m in table["metrics"]})
     if "v" + score["version"] not in (table.get("tag"), table.get("version")):
         raise SystemExit("The metrics file and final_scorecard.json are from different versions")
-    rare = open_suite(score)["rare_5sets"]
-    mine.update({f"open17.{k}.rare_f1": v for k, v in rare.items()})
-    mine["open17.mean_rare_f1"] = float(np.mean(list(rare.values())))
+    rare, before, version = open_suite(score)
+    if version != table["base_version"]:
+        raise SystemExit(f"Panel D compares with v{version}, the metrics file with v{table['base_version']}")
+    for lead, sets in (("", rare), ("earlier.", before)):
+        mine.update({f"{lead}open17.{k}.rare_f1": v for k, v in sets.items()})
+        mine[lead + "open17.mean_rare_f1"] = float(np.mean(list(sets.values())))
     for q in ("ari", "nmi", "rare_f1"):
-        got = [results(score, base, key)[1]["fissure_gpu"].get(q) for key, _, _ in LABELLED]
+        got = [results(score, base, key)[1]["fissure"].get(q) for key, _, _ in LABELLED]
         mine[f"readme9.mean_{q}"] = float(np.mean([v for v in got if v is not None]))
     for key, _, _ in LABELLED:
-        r = results(score, base, key)[1]["fissure_gpu"]
+        r = results(score, base, key)[1]["fissure"]
         mine.update({f"readme.real.{key}.{q}": r[q] for q in ("ari", "nmi", "rare_f1") if q in r})
     for key, _ in STRUCTURELESS:
         mine[f"readme.null.{key}.k"] = structureless(score, key)
     mine["scale.null_1m_x_32_K"] = structureless(score, "null_1M_32d")
     mine["scale.atlas_1m_20cls_rare_ari"] = score["megascale"]["atlas_1M_20cls_rare"]["ari"]
-    mine["readme.res.rare_extreme_50k.rare_f1"] = score["dev_fissure_gpu"]["rare_extreme_50k"]["rare_f1"]
+    mine["readme.res.rare_extreme_50k.rare_f1"] = score["dev_fissure_cpu"]["rare_extreme_50k"]["rare_f1"]
     for key, r in score["hierarchy_consistency"].items():
         mine.update({f"readme.hier.{key}.{lv}_ari": r[lv + "_ari"] for lv in ("super", "mid", "leaf")})
     for key, r in score["online_predict_and_ood"].items():
@@ -414,17 +428,17 @@ def load(path_arg, sync, metrics_arg=None):
 
 
 def results(score, base, key):
-    """(number of points, {method: result}) for one input, FISSURE under 'fissure_gpu' and 'fissure_cpu'."""
+    """(number of points, {method: result}) for one input; ours is 'fissure', fitted on the CPU."""
     if key in score["blind_holdout"]:
-        return score["blind_holdout"][key]["N"], score["blind_holdout"][key]["methods"]
-    m = dict(base[key]["methods"])
-    m["fissure_gpu"], m["fissure_cpu"] = score["dev_fissure_gpu"][key], score["dev_fissure_cpu"][key]
-    return base[key]["N"], m
+        n, m = score["blind_holdout"][key]["N"], dict(score["blind_holdout"][key]["methods"])
+        m["fissure"] = m["fissure_cpu"]
+        return n, m
+    return base[key]["N"], {**base[key]["methods"], "fissure": score["dev_fissure_cpu"][key]}
 
 
 def structureless(score, key):
     """Clusters FISSURE reports on one input without structure."""
-    return score["megascale_gpu"][key]["k"] if key == "null_1M_32d" else score["dev_fissure_gpu"][key]["k_pred"]
+    return score["megascale_gpu"][key]["k"] if key == "null_1M_32d" else score["dev_fissure_cpu"][key]["k_pred"]
 
 
 def fix(x, places):
@@ -484,8 +498,9 @@ def wilson(k, n, z=1.959964):
 
 # ------------------------------------------------------------------ plate 1
 def plate1(S, B, T, path):
-    P = Plate(7.6, 9.14)
+    P = Plate(7.6, 9.57)
     versions = [T["before"], T["previous"], T["version"]]
+    claim(all(S["accuracy_measured_on"][block] == S["version"] for block in PLATE1), f"panels A and C to F show v{S['version']}")
 
     # A: structureless inputs
     P.title(0.08, 0.2, "A", claim(all(
@@ -562,11 +577,11 @@ def plate1(S, B, T, path):
     # C: one big population beside five rare ones
     key = "rare_extreme_50k"
     n, R = results(S, B, key)
-    F = R["fissure_gpu"]
-    y0 = 3.68
+    F = R["fissure"]
+    y0, tall = 3.68, 1.89                                  # top of the row, height of the axes of C and D
     P.title(0.08, y0, "C", claim(F["giant_dom"] > 0.999 and F["rare_f1"] > 0.95 and R["leiden_res_1.0"]["giant_dom_frac"] < 0.5,
                                  "Rare groups found, big one intact"), f"{n:,} points: one big group, five of 0.05\u20130.2%")
-    ax = P.ax(0.55, y0 + 0.3, 1.82, 1.6)
+    ax = P.ax(0.55, y0 + 0.3, 1.82, tall)
     path_ = [R[f"leiden_res_{r}"] for r in RESOLUTIONS]
     ax.plot([100 * r["giant_dom_frac"] for r in path_], [r["rare_f1"] for r in path_], "-", color=GOLD, lw=1.2, zorder=2)
     for r, res in zip(path_, RESOLUTIONS):
@@ -587,38 +602,45 @@ def plate1(S, B, T, path):
     ax.set_xlabel("Big group kept in one cluster"); ax.set_ylabel("Rare-group F1 (1 = perfect)", labelpad=2)
 
     # D: rare groups in simulated and real data
-    X, M, rare = S["external_validation"]["trachea_gse103354"], S["megascale"], open_suite(S)["rare_5sets"]
+    X, M, (rare, earlier, before) = S["external_validation"]["trachea_gse103354"], S["megascale"], open_suite(S)
     rows = [("Simulated", None),
             ("0.05% of 1M points", M["atlas_1M_20cls_rare"]["rare_f1"]),
             ("0.05% of 10M points", M["atlas_10M_20cls_rare"]["rare_f1"]),
             ("Five groups in panel C", F["rare_f1"]),
-            ("Real cells", None),
-            *((lab, rare[k]) for k, lab in SPIKED),
-            ("Airway tuft cells", X["tuft_f1"]), ("Airway neuroendocrine", X["neuroendocrine_f1"]),
-            ("Airway ionocytes", X["ionocyte_f1"])]
-    was = {lab: T["single"][k + ".rare_f1"][2] for k, lab in SPIKED} if T["version"] != S["version"] else {}
-    was = {lab: v for lab, v in was.items() if fix(v, 2) != fix(dict(rows)[lab], 2)}       # only where it moved
+            ("Mouse airway cells", None),
+            ("Tuft", X["tuft_f1"]), ("Neuroendocrine", X["neuroendocrine_f1"]), ("Ionocytes", X["ionocyte_f1"]),
+            ("Five single-cell datasets", None),
+            *((lab, rare[k]) for k, lab in SPIKED + DENSE)]
+    was = {lab: earlier[k] for k, lab in SPIKED + DENSE if fix(earlier[k], 2) != fix(rare[k], 2)}      # only where it moved
     f1 = [v for _, v in rows if v is not None]
-    P.title(2.72, y0, "D", claim(all((v > 0.75) != (v < 0.5) for v in f1),
+    P.title(2.72, y0, "D", claim(all((v > 0.75) != (v < 0.5) for v in f1) and sorted(rare) == sorted(k for k, _ in SPIKED + DENSE),
                                  f"Rare groups recovered in {sum(v > 0.75 for v in f1)} of {len(f1)} tests"),
-            "Recovered: F1 score above 0.75" + (f".  Open circle: v{T['version'][:-2]}" if was else ""))
-    ax = P.ax(4.06, y0 + 0.3, 0.86, 1.36)
+            "Recovered: F1 score above 0.75" + (f".  Open circle: v{before[:-2]}" if was else ""))
+    mean, mean_was = (float(np.mean(list(r.values()))) for r in (rare, earlier))
+    rows.append(("Mean of the five", mean))
+    if fix(mean, 3) != fix(mean_was, 3):
+        was[rows[-1][0]] = mean_was
+    ax = P.ax(4.0, y0 + 0.3, 0.92, tall)
     rows_axis(ax, len(rows), [r[0] if r[1] is not None else "" for r in rows])
+    ax.get_yticklabels()[-1].set_fontweight("bold")
+    ax.plot([-1.232, 1.36], [len(rows) - 1.5] * 2, transform=ax.get_yaxis_transform(), color="#2A2A2A", lw=0.5, clip_on=False)
     for i, (lab, v) in enumerate(rows):
         if v is None:
-            ax.annotate(lab, (0, i), xycoords=("axes fraction", "data"), xytext=(-86, -1), textcoords="offset points",
+            ax.annotate(lab, (0, i), xycoords=("axes fraction", "data"), xytext=(-81.6, -1), textcoords="offset points",
                         fontsize=6.8, fontweight="bold", va="center", color="#444444", annotation_clip=False)
             continue
+        last = i == len(rows) - 1
         c = CRIMSON if v < 0.5 else NAVY
         ax.plot([0, v], [i, i], color=c, lw=1.6, alpha=0.35, solid_capstyle="butt")
         if lab in was:
             ax.plot(was[lab], i, "o", ms=4.6, mfc="white", mec=GREY, mew=0.9, zorder=3)
         ax.plot(v, i, "o", ms=4.8, mfc=c, mec="white", mew=0.5, clip_on=False, zorder=4)
-        ax.annotate(fix(v, 2), (1, i), xycoords=("axes fraction", "data"), xytext=(6, 0), textcoords="offset points",
-                    fontsize=6.8, va="center_baseline", color=c, annotation_clip=False)
+        ax.annotate(fix(v, 3 if last else 2), (1, i), xycoords=("axes fraction", "data"), xytext=(6, 0), textcoords="offset points",
+                    fontsize=6.8, va="center_baseline", color=c, fontweight="bold" if last else "normal", annotation_clip=False)
     ax.set_xlim(0, 1.03); ax.set_xticks([0, 0.5, 1], ["0", "0.5", "1"]); ax.set_xlabel("F1 score (1 = perfect)", labelpad=2)
-    P.text(2.866, y0 + 2.1, claim(all(rare[k] < 0.5 for k, _ in DENSE), "Rare types inside dense atlases stay hard:"), color=SOFT)
-    P.text(2.866, y0 + 2.225, ", ".join(f"{lab} {fix(rare[k], 2)}" for k, lab in DENSE), color=SOFT)
+    dense = [lab for _, lab in DENSE]
+    P.text(2.866, y0 + 0.3 + tall + 0.44, claim(len(dense) == 3 and all((v < 0.5) == (lab in dense) for lab, v in rows if v is not None),
+                                               "Red: below 0.5, all three inside dense atlases"), color=SOFT)
 
     # E: three nested levels from one fit
     H = S["hierarchy_consistency"]
@@ -626,7 +648,7 @@ def plate1(S, B, T, path):
     levels = [("super", "Coarse", "#2E3B8E"), ("mid", "Middle", "#6573BE"), ("leaf", "Fine", "#A3ADDC")]
     P.title(5.34, y0, "E", claim(all(H[k][lv + "_ari"] == 1.0 for k, _ in sets for lv, _, _ in levels),
                                  "One fit, three exact levels"), "Each block is one group recovered")
-    ax = P.ax(5.84, y0 + 0.3, 1.12, 1.33)
+    ax = P.ax(5.84, y0 + 0.3, 1.12, tall - 0.33)
     bare(ax); ax.set_xticks([]); ax.set_xlim(0, 1); ax.set_ylim(8.05, -0.6)
     ticks, names, y = [], [], 0
     for k, lab in sets:
@@ -647,12 +669,12 @@ def plate1(S, B, T, path):
     note = claim(all(v == 1.0 for v in flat), "Adjusted Rand index is 1.000 at every level.\n"
                  "Other methods also match the fine level,\nbut return only one level per run.")
     for q, line in enumerate(note.split("\n")):
-        P.text(5.42, y0 + 1.84 + 0.125 * q, line, color=SOFT)
+        P.text(5.42, y0 + tall + 0.19 + 0.125 * q, line, color=SOFT)
 
     # F: nine labelled datasets
-    y1 = 6.12
+    y1 = 6.55
     data = [results(S, B, k) for k, _, _ in LABELLED]
-    wins = sum(m["fissure_gpu"]["ari"] > m["leiden_res_1.0"]["ari"] for _, m in data)
+    wins = sum(m["fissure"]["ari"] > m["leiden_res_1.0"]["ari"] for _, m in data)
     P.title(0.08, y1, "F", f"Clustering accuracy beats default Leiden on {wins} of {len(data)} labelled datasets")
     nrow = len(LABELLED) + 1
     blind = [i for i, r in enumerate(LABELLED) if r[2]]
@@ -664,7 +686,7 @@ def plate1(S, B, T, path):
         ax = P.ax(1.47 + c * 2.03, y1 + 0.13, 1.88, 2.06)
         ax.axhspan(blind[0] - 0.5, blind[-1] + 0.45, color=BAND, lw=0, zorder=0)
         for i, (_, m) in enumerate(data):
-            if met not in m["fissure_gpu"]:
+            if met not in m["fissure"]:
                 ax.text(0.5, i, "no rare classes", fontsize=6.8, color=SOFT, ha="center", va="center")
                 continue
             sweep = [m[f"leiden_res_{r}"][met] for r in RESOLUTIONS]
@@ -673,17 +695,17 @@ def plate1(S, B, T, path):
                 if name in m:
                     ax.plot(m[name][met], i + UP, mk, ms=ms, mfc=face, mec=GREY, mew=0.8, zorder=2, clip_on=False)
             ax.plot(m["leiden_res_1.0"][met], i, "o", ms=4.8, mfc=GOLD, mec="white", mew=0.5, zorder=3)
-            ax.plot(m["fissure_gpu"][met], i - UP, "o", ms=5.6, mfc=NAVY, mec="white", mew=0.6, zorder=4)
-        have = [m for _, m in data if met in m["fissure_gpu"]]
+            ax.plot(m["fissure"][met], i - UP, "o", ms=5.6, mfc=NAVY, mec="white", mew=0.6, zorder=4)
+        have = [m for _, m in data if met in m["fissure"]]
         i = nrow - 1
         ax.axhline(i - 0.55, color="#2A2A2A", lw=0.6)
-        means = {name: np.mean([m[name][met] for m in have]) for name in ("fissure_gpu", "leiden_res_1.0", "louvain", "hdbscan_15")}
+        means = {name: np.mean([m[name][met] for m in have]) for name in ("fissure", "leiden_res_1.0", "louvain", "hdbscan_15")}
         for name in ("louvain", "hdbscan_15"):
             mk, face, ms = marks[name]
             ax.plot(means[name], i + UP, mk, ms=ms, mfc=face, mec=GREY, mew=0.8, zorder=2)
         ax.plot(means["leiden_res_1.0"], i, "o", ms=4.8, mfc=GOLD, mec="white", mew=0.5, zorder=3)
-        ax.plot(means["fissure_gpu"], i - UP, "o", ms=5.6, mfc=NAVY, mec="white", mew=0.6, zorder=4)
-        ax.annotate(fix(means["fissure_gpu"], 3), (means["fissure_gpu"], i - UP), xytext=(5, 0), textcoords="offset points",
+        ax.plot(means["fissure"], i - UP, "o", ms=5.6, mfc=NAVY, mec="white", mew=0.6, zorder=4)
+        ax.annotate(fix(means["fissure"], 3), (means["fissure"], i - UP), xytext=(5, 0), textcoords="offset points",
                     fontsize=6.8, color=NAVY, fontweight="bold", va="center_baseline")
         ax.annotate(fix(means["leiden_res_1.0"], 3), (means["leiden_res_1.0"], i), xytext=(-5, -1), textcoords="offset points",
                     fontsize=6.8, color=GOLD_INK, va="center_baseline", ha="right")
@@ -692,7 +714,7 @@ def plate1(S, B, T, path):
         if c == 0:
             ax.get_yticklabels()[-1].set_fontweight("bold")
         ax.set_xlim(-0.03, 1.03); ax.set_xticks([0, 0.5, 1], ["0", "0.5", "1"]); ax.set_xlabel(lab, labelpad=2, linespacing=1.2)
-        claim(means["fissure_gpu"] > means["leiden_res_1.0"], f"{met}: the FISSURE mean label sits right of the Leiden one")
+        claim(means["fissure"] > means["leiden_res_1.0"], f"{met}: the FISSURE mean label sits right of the Leiden one")
     noise = sorted(m["hdbscan_15"]["noise_frac"] for _, m in data)
     P.fig.legend(handles=[
         Line2D([], [], marker="o", ls="", ms=6, mfc=NAVY, mec="white", label=f"FISSURE v{S['version'][:-2]} (no settings)"),
@@ -899,7 +921,7 @@ def plate2(S, B, T, path):
 
     # E: leaving out 1% of the points
     Q = S["subsample_stability_99pct"]
-    full = {k: results(S, B, k)[1]["fissure_gpu"]["ari"] for k, _, _ in LABELLED}
+    full = {k: results(S, B, k)[1]["fissure"]["ari"] for k, _, _ in LABELLED}
     claim(sorted(Q) == sorted(full), "panel E shows every labelled dataset")
     order = sorted(full, key=lambda k: -full[k])
     calm = [k for k in order if abs(Q[k]["median_ari"] - full[k]) < 0.01]

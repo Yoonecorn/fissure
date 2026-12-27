@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import heapq
 import math
 
@@ -31,29 +32,41 @@ def name(parts, n):
     return label
 
 
-def level(parts, ptr, col, reach):
-    """Report parts of one group apart from half the typical distance of two rows on.
+def _union(n, a, e, m, b, f):
+    """Rows, mean and its expected squared error of n rows about a and m rows about b."""
+    gap = b - a
+    scatter = e * n * (n - 1.0) + f * m * (m - 1.0) + float(gap @ gap) * n * m / (n + m)
+    return n + m, a + gap * (m / (n + m)), scatter / ((n + m) * (n + m - 1.0))
 
-    ``ptr`` and ``col`` list the parts that each part touches and ``reach`` is,
-    for every group, the squared distance up to which two of its parts are
-    reported as one. That holds for equal parts. In general the rows of the
-    union have to be close to the centre of either part, in mean square: a small
-    part beside a large one is as far from nearly all of them as the two are
-    apart, one of two equal parts only from half of them. The closest pair
-    joins first. Returns the part that each part has joined and the joins in
-    order, with their negative share of that distance.
+
+def tell(parts):
+    """Rows, mean and its expected squared error of every part."""
+    return tuple(np.array(values, dtype=float) for values in zip(*((p.count, p.centre, p.error) for p in parts)))
+
+
+def meet(told, limit, links=None):
+    """Join the closest two parts while they are one.
+
+    ``limit`` is, for every part, the squared distance up to which it and
+    another equal one are reported as one, and ``links`` are the parts that
+    each part may join: any, when left out. In general the rows of the union
+    have to be close to the centre of either part, in mean square: a small part
+    beside a large one is as far from nearly all of them as the two are apart,
+    one of two equal parts only from half of them. Returns the part that each
+    part has joined and the joins in order, with their negative share of that
+    distance.
     """
-    k = len(parts)
-    links = [{int(j) for j in col[ptr[i]:ptr[i + 1]] if j != i and parts[j].home == parts[i].home} for i in range(k)]
-    count, error, centre = [p.count for p in parts], [p.error for p in parts], [p.centre for p in parts]
+    count, centre, error = map(list, told)
+    k = len(count)
+    links = [set(range(k)) - {i} for i in range(k)] if links is None else links
     age, into, joins = [0] * k, list(range(k)), []
 
     def entry(i, j):
         i, j = min(i, j), max(i, j)
-        gap, limit = centre[i] - centre[j], float(reach[parts[i].home])
+        gap = centre[i] - centre[j]
         others = max(count[i], count[j]) / (count[i] + count[j])
         apart = 2.0 * others * (float(gap @ gap) - error[i] - error[j])
-        share = apart / limit if limit > 0.0 else math.inf if apart > 0.0 else 0.0
+        share = apart / limit[i] if limit[i] > 0.0 else math.inf if apart > 0.0 else 0.0
         return share, i, j, age[i], age[j]
 
     heap = [entry(i, j) for i in range(k) for j in links[i] if i < j]
@@ -63,10 +76,7 @@ def level(parts, ptr, col, reach):
         if into[i] != i or into[j] != j or age[i] != a or age[j] != b:
             continue
         joins.append((i, j, 0.0 - max(0.0, share)))
-        n, m = count[i], count[j]
-        gap = centre[j] - centre[i]
-        scatter = error[i] * n * (n - 1.0) + error[j] * m * (m - 1.0) + float(gap @ gap) * n * m / (n + m)
-        count[i], centre[i], error[i] = n + m, centre[i] + gap * (m / (n + m)), scatter / ((n + m) * (n + m - 1.0))
+        count[i], centre[i], error[i] = _union(count[i], centre[i], error[i], count[j], centre[j], error[j])
         into[j], age[i] = i, age[i] + 1
         for h in links[j] - {i}:
             links[h].discard(j)
@@ -78,6 +88,92 @@ def level(parts, ptr, col, reach):
         while into[i] != into[into[i]]:
             into[i] = into[into[i]]
     return into, joins
+
+
+def level(parts, ptr, col, reach):
+    """Report parts of one group apart from half the typical distance of two rows on.
+
+    ``ptr`` and ``col`` list the parts that each part touches and ``reach`` is,
+    for every group, the squared distance up to which two of its parts are
+    reported as one. Returns what ``meet`` does.
+    """
+    links = [{int(j) for j in col[ptr[i]:ptr[i + 1]] if j != i and parts[j].home == part.home} for i, part in enumerate(parts)]
+    return meet(tell(parts), [float(reach[part.home]) for part in parts], links)
+
+
+def unite(parts, into, joins, n):
+    """One part for every name, and how it came together. ``n`` is the number of sites."""
+    out = []
+    for name in sorted(set(into)):
+        own = [i for i, j in enumerate(into) if j == name]
+        if len(own) == 1:
+            out.append(parts[name])
+            continue
+        at = {i: t for t, i in enumerate(own)}
+        some = [parts[i] for i in own]
+        _, fine, merges = assemble(some, [0] * len(own), [(at[i], at[j], margin) for i, j, margin in joins if i in at], n)
+        sites = np.sort(np.concatenate([part.sites for part in some]))
+        whole = functools.reduce(lambda a, b: _union(*a, *b), zip(*tell(some)))
+        out.append(Part(sites, parts[name].home, *whole, fine[sites], merges))
+    return out
+
+
+def elsewhere(label, count, place, spread):
+    """Rows, mean and its expected squared error of the sites of every label."""
+    order = np.argsort(label, kind="stable")
+    first = np.searchsorted(label[order], np.arange(label.max() + 1))
+
+    def total(values):
+        return np.add.reduceat(values[order], first, axis=0)
+
+    count, square = np.asarray(count, dtype=float), np.einsum("ij,ij->i", place, place)
+    mass = total(count)
+    centre = total(count[:, None] * place) / mass[:, None]
+    scatter = total(count * (square if spread is None else square + spread)) / mass - np.einsum("ij,ij->i", centre, centre)
+    return mass, centre, np.maximum(0.0, scatter) / np.maximum(1.0, mass - 1.0)
+
+
+def moved(told, there, here):
+    """What ``tell`` gives, from one frame to another: location, unit and mean of either."""
+    (count, centre, error), (origin, unit, mean), (start, size, shift) = told, there, here
+    return count, (centre + mean) * (unit / size) + (origin - start) / size - shift, error * (unit / size) ** 2
+
+
+def grain(own, others):
+    """The squared distance up to which parts of a group share one name, when few directions show them.
+
+    A border that shows in few directions only gets a name of its own from half
+    the typical squared distance on that lies between its group and the others.
+    ``others`` lists tables of groups, as ``tell`` gives them, each with the
+    number of the one that is left out. Without any there is nothing to compare
+    with, and every part has its own name.
+    """
+    apart, weight = np.empty(0), np.empty(0)
+    for (count, centre, error), but in others:
+        gap = centre - own.centre
+        far = np.maximum(0.0, np.einsum("ij,ij->i", gap, gap) - error - own.error)
+        apart, weight = np.append(apart, np.delete(far, but)), np.append(weight, np.delete(count, but))
+    if not len(apart):
+        return None
+    order = np.argsort(apart, kind="stable")
+    below = np.cumsum(weight[order])
+    return 0.5 * float(apart[order[np.searchsorted(below, 0.5 * below[-1])]])
+
+
+def names(families):
+    """Names for the leaves of all groups: the leaves, the leaf that each has joined, and the joins in order.
+
+    Every family comes with the squared distance up to which its leaves share a name.
+    """
+    parts, into, joins = [], [], []
+    for leaves, near in families:
+        first, found, more = len(parts), range(len(leaves)), []
+        if len(leaves) > 1 and near is not None:
+            found, more = meet(tell(leaves), [near] * len(leaves))
+        parts += leaves
+        into += [first + i for i in found]
+        joins += [(first + i, first + j, margin) for i, j, margin in more]
+    return parts, into, joins
 
 
 def assemble(parts, into, joins, n):

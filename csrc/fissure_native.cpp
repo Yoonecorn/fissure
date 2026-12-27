@@ -3,6 +3,9 @@
 #include "propose.hpp"
 #include "pair.hpp"
 #include "unimodal.hpp"
+#include "strides.hpp"
+#include "ballot.hpp"
+#include "settle.hpp"
 
 using namespace fissure;
 

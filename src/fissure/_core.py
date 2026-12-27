@@ -26,9 +26,10 @@ from scipy import sparse
 
 from ._graph import _build_graph, _contacts, graph, shell
 from ._knn import CAPACITY, query_knn, resolve_device
-from ._parts import Part, assemble, level, name
+from . import _view
+from ._parts import Part, assemble, level, meet, name, tell, unite, names
 from ._propose import contract, propose, refine
-from ._stats import coarsen
+from ._stats import _SeenPy, coarsen
 from ._support import Rows, _QR_TILE, _read, quadrature, tiles
 
 
@@ -268,6 +269,338 @@ def _hierarchy(w, z, sites, count):
         for i, j in pairs[np.argsort(increase, kind="stable")]:
             link(active[i], active[j], np.inf)
     return z, tree, leaf_mass, leaf_centres, join_scores
+
+
+
+
+def _py_ballot(w, sites, x, count, near, width, k, z, owner):
+    """Exact pure-Python mirror of csrc/ballot.hpp: packed rows on mixed boundary sites adopt
+    the nearest site carrying the winning vote-weighted label (leaving each row out of its own site)."""
+    n_sites = len(sites)
+    mixed = np.zeros(n_sites, dtype=bool)
+    indptr, indices = w.indptr, w.indices
+    for s in range(n_sites):
+        if count[s] > 1:
+            nbrs = indices[indptr[s]:indptr[s + 1]]
+            if nbrs.size and np.any(z[nbrs] != z[s]):
+                mixed[s] = True
+    asks = np.flatnonzero(mixed[owner])
+    if asks.size == 0:
+        return
+    eps = np.finfo(np.float64).eps
+    k_q = min(n_sites, int(k) + 1)
+    sites_f = np.asarray(sites, dtype=np.float64)
+    s_norm2 = np.einsum("ij,ij->i", sites_f, sites_f)
+    for start in range(0, len(asks), 4096):
+        batch = asks[start:start + 4096]
+        pts = np.asarray(x._normalized(batch), dtype=np.float64)
+        d2_mat = np.maximum(0.0, np.einsum("ij,ij->i", pts, pts)[:, None] + s_norm2[None, :] - 2.0 * (pts @ sites_f.T))
+        part_idx = np.argpartition(d2_mat, k_q - 1, axis=1)[:, :k_q] if k_q < n_sites else np.broadcast_to(np.arange(n_sites), (len(batch), n_sites))
+        for r_pos, row_i in enumerate(batch):
+            own = int(owner[row_i])
+            ids = part_idx[r_pos]
+            d2s = d2_mat[r_pos, ids].copy()
+            own_mask = (ids == own)
+            if np.any(own_mask):
+                m_own = float(count[own])
+                farther = m_own / (m_own - 1.0)
+                d2s[own_mask] *= farther * farther
+            ord_k = np.lexsort((ids, d2s))[:min(int(k), len(ids))]
+            sq = d2s[ord_k]
+            js = ids[ord_k]
+            n_v = len(sq)
+            first = sq[0]
+            half = 0.5 * (sq[(n_v - 1) // 2] + sq[n_v // 2]) - first
+            scale = max(half, eps * (first + eps))
+            c_adj = count[js] - (js == own).astype(np.int64)
+            lw = np.log(np.maximum(c_adj, 1.0)) - 0.5 * ((sq - first) / scale + np.maximum(0.0, sq - near[js]) / width[js])
+            top = float(np.max(lw))
+            wt = np.exp(lw - top) * np.where(sq > 0.0, first / np.where(sq > 0.0, sq, 1.0), 1.0)
+            best_sum, best_site = -1.0, own
+            seen_lbl = set()
+            for t in range(n_v):
+                lbl = int(z[js[t]])
+                if lbl in seen_lbl:
+                    continue
+                seen_lbl.add(lbl)
+                s_wt = float(wt[z[js] == lbl].sum())
+                if s_wt > best_sum:
+                    best_sum = s_wt
+                    best_site = int(js[t])
+            owner[row_i] = best_site
+
+
+def _py_surroundings(w, place):
+    """Exact pure-Python mirror of csrc/strides.hpp surroundings()."""
+    w_csr = w.tocsr()
+    n, d = place.shape
+    mean = np.zeros((n, d), dtype=np.float64)
+    mass = np.zeros(n, dtype=np.float64)
+    noise = np.zeros(n, dtype=np.float64)
+    ptr, col, val = w_csr.indptr, w_csr.indices, w_csr.data
+    for i in range(n):
+        a, b = ptr[i], ptr[i + 1]
+        ci, wi = col[a:b], val[a:b]
+        m = ci != i
+        ci, wi = ci[m], wi[m]
+        tot = float(wi.sum())
+        mass[i] = tot
+        if tot > 0.0:
+            u = (wi @ place[ci]) / tot
+            mean[i] = u
+            diff = place[ci] - u
+            sq = np.einsum("ij,ij->i", diff, diff)
+            noise[i] = float(np.sum((wi / tot) ** 2 * sq))
+    return mean, mass, noise
+
+
+def _py_strides(w, place, mean, mass, label):
+    """Exact pure-Python mirror of csrc/strides.hpp strides()."""
+    w_csr = w.tocsr()
+    w_csr.sort_indices()
+    n = w_csr.shape[0]
+    k = int(label.max()) + 1
+    sums = np.zeros((4, k, k), dtype=np.float64)
+    ptr, col, val = w_csr.indptr, w_csr.indices, w_csr.data
+    for i in range(n):
+        ai, bi = ptr[i], ptr[i + 1]
+        ci, wi = col[ai:bi], val[ai:bi]
+        for idx_p in range(len(ci)):
+            j = int(ci[idx_p])
+            if j <= i:
+                continue
+            wp = float(wi[idx_p])
+            step = place[i] - place[j]
+            turn = mean[i] - mean[j]
+            middle = 0.5 * (mean[i] + mean[j])
+            aj, bj = ptr[j], ptr[j + 1]
+            cj, wj = col[aj:bj], val[aj:bj]
+            sh = {}
+            mi, mj = mass[i], mass[j]
+            for l, wl in zip(ci, wi):
+                l = int(l)
+                if l != i:
+                    sh[l] = sh.get(l, 0.0) + float(wl) / mi
+            for l, wl in zip(cj, wj):
+                l = int(l)
+                if l != j:
+                    sh[l] = sh.get(l, 0.0) - float(wl) / mj
+            noise = 0.0
+            aligned = 0.0
+            for l, s_val in sh.items():
+                if s_val == 0.0:
+                    continue
+                gap = place[l] - middle
+                lean = float(gap @ step)
+                s2 = s_val * s_val
+                noise += s2 * float(gap @ gap)
+                aligned += s2 * lean * lean
+            sq = float(step @ step)
+            lean_t = float(turn @ step)
+            along = (lean_t * lean_t - aligned) / sq if sq > 0.0 else 0.0
+            across = float(turn @ turn) - noise - along
+            li, lj = int(label[i]), int(label[j])
+            for a0, b0 in ((li, lj), (lj, li)):
+                sums[0, a0, b0] += wp
+                sums[1, a0, b0] += wp * along
+                sums[2, a0, b0] += wp * across
+                sums[3, a0, b0] += wp * sq
+    return sums
+
+
+def _py_leads(w, label, k=None):
+    """Exact pure-Python mirror of csrc/strides.hpp leads()."""
+    w_csr = w.tocsr()
+    n = w_csr.shape[0]
+    k = int(label.max()) + 1 if k is None else int(k)
+    sums = np.zeros((2, k, k), dtype=np.float64)
+    ptr, col, val = w_csr.indptr, w_csr.indices, w_csr.data
+    shares = [{} for _ in range(n)]
+    for i in range(n):
+        a, b = ptr[i], ptr[i + 1]
+        ci, wi = col[a:b], val[a:b]
+        m = (ci != i) & (wi > 0.0)
+        ci, wi = ci[m], wi[m]
+        tot = float(wi.sum())
+        if tot > 0.0:
+            sh = shares[i]
+            for l, wl in zip(label[ci], wi):
+                li = int(l)
+                sh[li] = sh.get(li, 0.0) + float(wl) / tot
+    for i in range(n):
+        a, b = ptr[i], ptr[i + 1]
+        li = int(label[i])
+        for p in range(a, b):
+            j = int(col[p])
+            lj = int(label[j])
+            if j <= i or li == lj:
+                continue
+            wp = float(val[p])
+            s = shares[i].get(lj, 0.0) + shares[j].get(li, 0.0)
+            for a0, b0 in ((li, lj), (lj, li)):
+                sums[0, a0, b0] += wp * s
+                sums[1, a0, b0] += wp * s * s
+    return sums
+
+
+class _PyHalf:
+    def __init__(self, w):
+        self.w = w
+
+    def surroundings(self, place):
+        return _py_surroundings(self.w, place)
+
+
+class _PyGroup(_view.Group):
+    """Pure-Python mirror of _native/_core.py _Group."""
+
+    matmul = staticmethod(np.matmul)
+    eigh = staticmethod(np.linalg.eigh)
+
+    def __init__(self, table, ids, rows):
+        self.table, self.ids, self.rows = table, ids, rows
+        self.owner = table.owner if ids is None else table.within(ids, rows)
+        self.sites = table.sites if ids is None else table.sites[ids]
+        self.weight = table.count if ids is None else table.count[ids]
+        self.spread = None if table.spread is None else (table.spread if ids is None else table.spread[ids])
+        self.w = table.w if ids is None else table.w[ids][:, ids].tocsr()
+        self.half = None
+        pts = self.sites.copy()
+        sc = table.top[1] / table.x.unit
+        if sc != 1.0:
+            pts *= sc
+        super().__init__(pts, self.weight, table.pieces)
+
+    def walk(self, ids):
+        sp = None if self.spread is None else self.spread[ids]
+        w_h, _, _, _, _, st_h = graph(self.sites[ids], self.weight[ids], self.table.dev, max(1, min(self.rank, len(ids) - 1)), return_state=True, spread=sp)
+        self.half = _PyHalf(w_h)
+        return np.unique(propose(w_h, st_h), return_inverse=True)[1]
+
+    def see(self, axes, shift):
+        table, n = self.table, len(self.owner)
+        d_in = axes.shape[0]
+        raw_norm = np.empty((n, d_in), dtype=np.float64)
+        for sl in tiles(n, d_in):
+            raw_norm[sl] = table.x._normalized(sl if self.rows is None else self.rows[sl])
+        rows = (raw_norm @ axes - shift[self.owner]).astype(np.float32)
+        x = Rows(rows)
+        sites, owner, count, spread = quadrature(x, table.dev, return_spread=True)
+        if len(sites) <= 1:
+            label = np.zeros(1, dtype=np.int32)
+        else:
+            ev = x.span()
+            wv, en, vr, _, cl, st = graph(sites, count, table.dev, len(ev), return_state=True, spread=spread)
+            coarse = propose(wv, st)
+            proposal = refine(wv, coarse)
+            seen_ = _SeenPy(rows, proposal[owner])
+            seen_.square /= x.unit ** 2
+            seen_.sum /= x.unit
+            if spread is not None:
+                seen_.square -= np.bincount(proposal, weights=np.asarray(count) * spread, minlength=len(seen_.square))
+            with table.open(self.ids, self.rows, own=False) as full:
+                label = coarsen(full.x, len(full.values), owner, coarse, proposal, wv, en, vr, cl, spread, None, seen_, sites=sites)[0]
+        votes = np.zeros((len(shift), int(label.max()) + 1), dtype=np.int64)
+        for sl in tiles(n, 1):
+            at = self.owner[sl].astype(np.int64) * votes.shape[1] + label[owner[sl]]
+            votes += np.bincount(at, minlength=votes.size).reshape(votes.shape)
+        return votes.argmax(axis=1)
+
+    def around(self, place):
+        return _py_surroundings(self.w, place)
+
+    def contacts(self):
+        wc = self.w.tocsr()
+        return wc.data, wc.indices, wc.indptr
+
+    def strides(self, place, mean, mass, part):
+        return _py_strides(self.w, place, mean, mass, part)
+
+    def leads(self, part, k=None):
+        return _py_leads(self.w, part, k)
+
+
+class _PyTable(_view.Table):
+    """Pure-Python mirror of _native/_core.py _Table."""
+
+    def __init__(self, x, values, sites, owner, count, spread, w, energy, variation, clock, state, dev, top=None, graph_spread=None):
+        self.x, self.values, self.sites, self.owner, self.count, self.spread = x, values, sites, owner, count, spread
+        self.graph_spread = spread if graph_spread is None else graph_spread
+        self.w, self.energy, self.variation, self.clock, self.state, self.dev = w, energy, variation, clock, state, dev
+        self.frame, self.square = (x.origin, x.unit, x.mean), float(values.sum())
+        self.top = self.frame if top is None else top
+
+    def merge(self, part=None, passage=None):
+        if self.w is None or len(self.count) <= 1:
+            z = np.zeros(len(self.count), dtype=np.int32)
+            return z, z, z, 0, [], np.zeros(len(self.count))
+        coarse = propose(self.w, self.state) if part is None else np.ascontiguousarray(part, dtype=np.int32)
+        proposal = refine(self.w, coarse) if part is None else coarse
+        z, tested, merges, reach = coarsen(
+            self.x, len(self.values), self.owner, coarse, proposal,
+            self.w, self.energy, self.variation, self.clock, self.graph_spread, passage, None, sites=self.sites,
+        )
+        return coarse, proposal, z, tested, merges, reach
+
+    def touching(self, label):
+        tc = contract(self.w, label).tocsr()
+        return tc.indptr, tc.indices
+
+    def fallen(self):
+        if self.w is None or len(self.count) <= 1:
+            return np.zeros(len(self.count), dtype=np.int32)
+        return sparse.csgraph.connected_components(self.w, directed=False)[1].astype(np.int32)
+
+    def view(self, ids, rows):
+        return _PyGroup(self, ids, rows)
+
+    def within(self, ids, rows):
+        return np.searchsorted(ids, self.owner[rows]).astype(self.owner.dtype)
+
+    def where(self, ids):
+        return self.sites if ids is None else self.sites[ids]
+
+    def split(self, label, ids, rows):
+        owner = self.owner if ids is None else self.within(ids, rows)
+        k = int(label.max()) + 1
+        home_of = label[owner]
+        out = []
+        for g in range(k):
+            s_g = np.flatnonzero(label == g)
+            r_g = np.flatnonzero(home_of == g)
+            if ids is not None:
+                s_g, r_g = ids[s_g], rows[r_g]
+            out.append((s_g, r_g))
+        return out
+
+    def open(self, ids, rows, own):
+        from contextlib import nullcontext
+        if ids is None:
+            return nullcontext(self)
+        own_x = Rows(self.x.raw[rows])
+        local = self.within(ids, rows)
+        values = own_x.span()
+        sites = self.sites[ids]
+        count = self.count[ids]
+        spread = None if self.spread is None else self.spread[ids]
+        if len(ids) <= 1:
+            w = energy = variation = clock = state = None
+            g_spread = spread
+        elif own:
+            w, energy, variation, _, clock, state = graph(sites, count, self.dev, len(values), return_state=True, spread=spread)
+            scale = self.top[1] / own_x.unit
+            energy = energy / (scale ** 2)
+            variation = variation / scale
+            g_spread = None if spread is None else spread * (scale ** 2)
+        else:
+            length = self.x.unit / own_x.unit
+            w, energy, variation = [m[ids][:, ids].tocsr() for m in (self.w, self.energy / (length ** 2), self.variation / length)]
+            for m in (w, energy, variation):
+                m.sort_indices()
+            clock = self.clock
+            state = np.unique(self.state[ids], return_inverse=True)[1]
+            g_spread = None if self.graph_spread is None else self.graph_spread[ids] * (length ** 2)
+        return nullcontext(_PyTable(own_x, values, sites, local, count, spread, w, energy, variation, clock, state, self.dev, self.top, g_spread))
 
 
 def _infer(x, dimension, owner, graph):
@@ -921,7 +1254,11 @@ def _fit_cc_from_knn_worker(payload):
         x.order = order
         x.starts = starts
 
-        z_cand, z, comparisons, merges = _infer(x, len(eigenvalues), owner, (w, energy, variation, clock, state, spread))
+        if len(sites) < len(owner):
+            return None
+        table_w = _PyTable(x, eigenvalues, sites, owner, count, spread, w, energy, variation, clock, state, dev)
+        families_w, comparisons = table_w.leaves()
+        z, z_cand, merges = assemble(*names(families_w), len(sites))
         candidates = int(z_cand.max()) + 1
         z, tree, leaf_mass, leaf_centres_norm, join_scores = _hierarchy(w, z, sites, count)
         cand_ref, cand_joins, cand_margins, cand_centres_norm = _fine_hierarchy_full(
@@ -1215,10 +1552,18 @@ class Fissure:
                 self._join_scores_ = join_scores
                 return self
 
-            z_cand, z, comparisons, merges = _infer(x, len(eigenvalues), owner, (w, energy, variation, clock, state, spread))
+            table = _PyTable(x, eigenvalues, sites, owner, count, spread, w, energy, variation, clock, state, dev)
+            families, comparisons = table.leaves()
+            z, z_cand, merges = assemble(*names(families), len(sites))
             candidates = int(z_cand.max()) + 1
-            z, tree, leaf_mass, leaf_centres_norm, join_scores = _hierarchy(w, z, sites, count)
-            cand_ref, cand_joins, cand_margins, cand_centres_norm = _fine_hierarchy_full(z_cand, merges, sites, count)
+            if len(sites) < n_obs and z.max() > 0:
+                owner = owner.copy()
+                _py_ballot(w, sites, x, count, rho ** 2, tau, width, z, owner)
+                row_count = np.bincount(owner, minlength=len(count)).astype(np.int64)
+            else:
+                row_count = count
+            z, tree, leaf_mass, leaf_centres_norm, join_scores = _hierarchy(w, z, sites, row_count)
+            cand_ref, cand_joins, cand_margins, cand_centres_norm = _fine_hierarchy_full(z_cand, merges, sites, row_count)
             leaf_centres_raw = (leaf_centres_norm + mean) * unit + origin
             cand_centres_raw = (
                 (cand_centres_norm + mean) * unit + origin

@@ -140,3 +140,59 @@ extern "C" int fissure_unimodal_pairs_capped(
     unimodal_pairs(*s, store, retire_mapped != 0, owner, owner_bytes, blk_of_site, static_cast<i32>(n_blocks), pair_a, pair_b, n_pairs, out_margin, threads, mem_cap);
   });
 }
+
+extern "C" int fissure_forest(
+    i64 k,
+    const double* links,
+    const double* volume,
+    const i32* home,
+    i32* out_a,
+    i32* out_b,
+    i64* out_count) {
+  return guard([&] {
+    struct Edge {
+      double score;
+      i32 i;
+      i32 j;
+    };
+    std::vector<Edge> edges;
+    edges.reserve(static_cast<std::size_t>(std::max<i64>(0, k) * 4));
+    for (i64 i = 0; i < k; ++i) {
+      const double* row = links + i * k;
+      const double vi = volume[i];
+      const i32 hi = home ? home[i] : 0;
+      for (i64 j = i + 1; j < k; ++j) {
+        const double w = row[j];
+        if (w == 0.0) continue;
+        if (home && home[j] != hi) continue;
+        edges.push_back({w / std::sqrt(vi + volume[j]), static_cast<i32>(i), static_cast<i32>(j)});
+      }
+    }
+    std::sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) {
+      if (a.score != b.score) return a.score > b.score;
+      if (a.i != b.i) return a.i < b.i;
+      return a.j < b.j;
+    });
+    std::vector<i32> parent(static_cast<std::size_t>(std::max<i64>(0, k)));
+    for (i64 i = 0; i < k; ++i) parent[static_cast<std::size_t>(i)] = static_cast<i32>(i);
+    auto root = [&](i32 a) {
+      while (a != parent[static_cast<std::size_t>(a)]) {
+        parent[static_cast<std::size_t>(a)] = parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(a)])];
+        a = parent[static_cast<std::size_t>(a)];
+      }
+      return a;
+    };
+    i64 n_out = 0;
+    for (const auto& e : edges) {
+      const i32 a = root(e.i);
+      const i32 b = root(e.j);
+      if (a != b) {
+        parent[static_cast<std::size_t>(a)] = b;
+        out_a[n_out] = e.i;
+        out_b[n_out] = e.j;
+        ++n_out;
+      }
+    }
+    *out_count = n_out;
+  });
+}
