@@ -2,6 +2,7 @@
 #include "graph.hpp"
 #include "propose.hpp"
 #include "pair.hpp"
+#include "unimodal.hpp"
 
 using namespace fissure;
 

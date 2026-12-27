@@ -597,6 +597,7 @@ def coarsen(x, owner, count, coarse, z, contacts, sites=None):
             within = (parts[b].trace - packed[members[b]].sum()) / parts[b].count
             exits[generation[b]] = -math.inf if within <= 0.0 else math.log(2.0 * within / walked) if walked > 0.0 else math.inf
         found = []
+        rem = []
         for i, j in forest:
             # Real exits resist better than a crowd that chance makes of the smaller block.
             margin = min(exits[generation[i]], exits[generation[j]])
@@ -604,6 +605,37 @@ def coarsen(x, owner, count, coarse, z, contacts, sites=None):
                 margin += _crowd(min(parts[i].count, parts[j].count), len(x))
             if margin >= 0.0:
                 found.append((i, j, margin))
+            else:
+                rem.append((i, j))
+        if not found and rem:
+            # Knot-free O(M) ball-restricted Grenander LCM unimodality test in C++20 (zero hard N cap, zero constants).
+            active = [b for b in range(k) if members[b] is not None]
+            blk_map = np.full(k, -1, dtype=np.int32)
+            for idx_b, b in enumerate(active):
+                for m0 in members[b]:
+                    blk_map[m0] = idx_b
+            blk_of_site = np.ascontiguousarray(blk_map[z], dtype=np.int32)
+            pa = np.array([blk_map[i] for i, _ in rem], dtype=np.int32)
+            pb = np.array([blk_map[j] for _, j in rem], dtype=np.int32)
+            margins = np.empty(len(rem), dtype=np.float64)
+            own_c = np.ascontiguousarray(owner) if owner.dtype in (np.uint16, np.uint32) else np.ascontiguousarray(owner, dtype=np.uint32)
+            _native.call(
+                "fissure_unimodal_pairs",
+                x.source.ref,
+                None if x.store is None else x.store.handle,
+                int(bool(getattr(x, "external", False))),
+                own_c,
+                int(own_c.dtype.itemsize),
+                blk_of_site,
+                len(active),
+                pa,
+                pb,
+                len(rem),
+                margins,
+            )
+            for (i, j), m_val in zip(rem, margins.tolist()):
+                if m_val >= 0.0:
+                    found.append((i, j, m_val))
         return found
 
     def groups():

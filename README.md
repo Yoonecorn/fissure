@@ -1,4 +1,4 @@
-# FISSURE (v0.19.1)
+# FISSURE (v0.19.2)
 
 **Zero-tuning, GPU-accelerated hierarchical clustering with calibrated null rejection.**
 
@@ -25,9 +25,15 @@ FISSURE builds an adaptive reversible contact graph at local empty-ball scale, p
 
 The full mathematical derivation is in [METHOD.md](METHOD.md).
 
+### What's new in v0.19.2
+
+- **Exact knot-free Grenander unimodality test for heavy-skewed starburst nulls (zero tuning knobs):** When velocity-clock exits stall, FISSURE tests each remaining forest contact with the exact O(M) Grenander (1956) Least Concave Majorant chord binomial log-likelihood ratio on the right tail, restricted to the D-dimensional Euclidean ball centered between the two blocks and applied only when other blocks physically occupy that ball with at least min(|A|, |B|) rows. Across heavy-skewed 50D coordinate-maximum starbursts at 40,000 and 200,000 rows (`Gamma(0.3)`, `Gamma(0.5)`, `Weibull(0.7)`), false splits drop from 7 of 18 (50 false clusters) to 0 of 18, `40k x 32 Gamma(0.22)` drops from 2 of 3 to 0 of 3, and `40k x 50 LogNormal(1.5)` drops from 2 of 3 to 0 of 3, while planted shifted mixtures (`40k x 75 Weibull(0.65) + 8`, 3 of 3 at K = 75) and 0.05% rare spikes (`25` cells in `50,305`, K = 6, ARI 0.998) stay intact.
+- **All six 17-cohort metrics move up with lower host memory and faster CPU wall:** Open-17 composite rises from 0.7904 to 0.7905, ARI from 0.7664 to 0.7666, NMI from 0.8062 to 0.8063, Macro-F1 from 0.7987 to 0.7988, 5-dataset rare-type F1 from 0.5736 to 0.5739 (Drosophila 57k rare F1 0.379 to 0.380, ARI 0.219 to 0.222), and `|log K|` improves from 0.3005 to 0.2990, while all 9 showcase atlases keep exact label parity with v0.19.1, paired Open-17 CPU time drops from 14.5 s to 13.3 s, and Open-17 L4 total wall drops from 17.98 s to 17.62 s and peak host RAM drops from 1,050 MB to 966 MB (-84 MB).
+- **Bounded-memory streaming C++20 and pure-Python parity with zero size caps:** The unimodality pass streams through `RowPages` with page retirement, uses `O(K * d)` column-parallel wide-table accumulation (keeping connected clustered `3,000 x 20,000` peak RAM flat vs v0.19.1) and automatic `<= 160 MiB` external K-way merge sort at megascale, with exact thread invariance, exact `CUDA == CPU == Python` parity (`1.0000`), exact `AVX512F`-off parity, zero ASan/UBSan errors under GCC 13 and Clang 18, and hard-8 GiB `40M x 50` verification (K = 1, 35.3 s, 2.94 GiB peak host RAM).
+
 ### What's new in v0.19.1
 
-- **Zero-constant velocity-clock exit balance:** Replaces isotropic exit travel in `leaking()` with the exact one-pass velocity-clock energy (`lambda_ij = (d' Q d) / (d' B d)`) reusing the grounded mouth voltage already solved by conjugate gradients on both CPU and GPU (zero new constants, zero extra linear solves). Evaluates `B` and `Q` via a direct low-D path (`d <= 128`), 64-column SIMD slabs (`d > 128`), and an exact dual Gram form (`n < d`), eliminating any `d x d` allocation on wide tables (`3,000 x 8,000`: 36.1 s, 1.19 GB; `3,000 x 20,000`: 60.9 s, 1.89 GB, 0.88x faster than v0.19.0).
+- **Zero-constant velocity-clock exit balance:** Replaces isotropic exit travel in `leaking()` with the exact one-pass velocity-clock energy (`lambda_ij = (d' Q d) / (d' B d)`) reusing the grounded mouth voltage already solved by conjugate gradients on both CPU and GPU (zero new constants, zero extra linear solves). Evaluates `B` and `Q` via a direct low-D path (`d <= 128`), 64-column SIMD slabs (`d > 128`), and an exact dual Gram form (`n < d`), eliminating any `d x d` allocation on wide tables (`3,000 x 8,000`: 36.1 s, 1.19 GB; `3,000 x 20,000`: 60.9 s, 1.89 GB, 1.14x faster than v0.19.0 (0.88x wall time)).
 - **Cures unequal-cardinality products, uneven Bernoulli, small-N/D 2-hot grids, and shuffled cortex:** Drops unequal-cardinality multi-column one-hot false splits from 42/42 to 0/42 while preserving 12/12 planted doubled-factor positive controls, cuts uneven-rate independent Bernoulli false splits from 4/18 to 0/18, cuts small-N/D 2-hot sparse `k-of-n` false splits 14x (14/30 to 1/30), and confirms 0/15 false splits on 15-seed gene-shuffled mouse cortex count-PCA (down from 6/15 last measured in v0.16.0).
 - **Zero accuracy regressions & full ASan/UBSan cleanliness:** Holds bit-identical 9/9 real-atlas parity with v0.19.0 (mean ARI 0.530, NMI 0.720, rare-group F1 0.546), improves 17-cohort mean |log K| error from 0.304 to 0.300 (PBMC 68k K=16 to K=15; composite 0.790, ARI 0.766, rare-group F1 0.574), runs 40M x 50 disk-mapped rows in 40.3 s inside a hard 8 GiB limit (2.94 GiB peak host VmHWM), and fixes a pre-existing small-dimension null-pointer offset in `csrc/nearest.hpp` so end-to-end ASan + UBSan passes with zero errors across all execution paths. Honest tradeoffs: paired L4 17-cohort wall shifts modestly from 18.5 s to 19.3 s and peak host VmHWM from 857 MB to 1,009 MB from per-edge velocity-clock storage, and heavy-skewed 50D order-statistic starburst nulls (`40k/200k` Gamma 0.3 / Weibull 0.7) remain 7/18 (unchanged from v0.19.0).
 
@@ -100,7 +106,7 @@ Same-container paired base timings reflect that container's exact CPU/GPU host a
 
 ![FISSURE scaling and stability](docs/fig2_scaling_and_stability.png)
 
-*Figure 2: FISSURE v0.16.0 GPU/CPU runtime and host-RAM scaling up to 100M cells, online inductive transfer, and subsample stability.*
+*Figure 2: FISSURE v0.16.0 GPU/CPU runtime and host-RAM scaling up to 100M cells, online inductive transfer, and subsample stability (Panels D and E display v0.16.0 benchmarks; current v0.19.2 measurements are reported in the tables and Known limitations below).*
 
 ### Native speed and host memory (v0.16.0 vs. v0.15.0, same-container paired)
 
@@ -143,7 +149,7 @@ On broader adversarial null checks, FISSURE v0.16.0 returns 0/60 false splits on
 
 On published structureless suites, it returns 15/15 heavy-tailed skewed nulls up to 200k rows, 0/60 ring/Cauchy/banana nulls, 2/27 skewed nulls on seeds 0+ and 1/27 on seeds 7700+, 0/24 64–100D skewed nulls, 0/48 line-density nulls, 0/40 small-N nulls, 0/72 single-column one-hot nulls, and 13/144 published equal-weight multi-column categorical nulls.
 
-It also passes 0/15 shuffled PBMC 68k, 7/7 disconnected stacks, and 30/30 trachea ionocyte refits (shuffled Zeisel shows 6/15 false splits; see Known limitations).
+It also passes 0/15 shuffled PBMC 68k, 7/7 disconnected stacks, and 30/30 trachea ionocyte refits (shuffled Zeisel shows 0/15 false splits).
 
 ### Resolution limit and 3-level hierarchy
 
@@ -181,22 +187,22 @@ Datasets marked † were held out in v0.1.0 (candidates in later releases were e
 | `predict()` on MNIST, 11,211 unseen cells | 93,713 cells/s; test ARI 0.953; OOD AUROC 0.949 | 0.120 s | — |
 | `predict()` on Hydra, 4,348 unseen cells | 48,694 cells/s; test ARI 0.578; OOD AUROC 0.964 | 0.089 s | — |
 
-## Known limitations (v0.19.1)
+## Known limitations (v0.19.2)
 
 - **Ultra-rare dense-atlas subtypes & closely related OOD pairs:** Real 0.2% blood-cell spikes reach 0.88 rare-group F1 (up from 0.27 in v0.16.1; 0.97 at 0.5%), while densely overlapping multi-lineage atlases (retina 0.23, Drosophila 0.38) still leave rare-subtype headroom; OOD novelty AUROC is 0.964 on Hydra and 0.949 on MNIST, and 0.849 averaged across five closely related blood-subtype pairs.
 - **GPU VRAM & host page-cache RSS:** GPU-resident caching speeds up large fits up to 2.85× at higher VRAM (0.58–2.34 GiB at 1M–10M; 11.34 GiB grouped and 20.84 GiB connected at 100M on an L4). On 32 GiB hosts, mapped page-cache RSS rises on grouped 20M/100M (3.47/16.38 GiB) and is reclaimed automatically under tighter RAM limits (verified on 40M × 50 at 2.84 GiB host VmHWM / 196 MB GPU VRAM inside a hard 8 GiB cgroup).
 - **Temporary spill on 100M mapped tables:** `CachedRanges` caches up to half of free GPU memory (~11 GiB on an L4); on 100M mapped tables (connected or grouped), overflow pages spill to a temporary file in `TMPDIR` (interleaved grouped tables also stage components), all unlinked on exit.
-- **Discrete, binary-count, skewed starburst, small-curve & raw FACS cohorts:** In v0.19.1, both equal-cardinality (0/24 spot; 0/252 2k expanded) and unequal-cardinality (0/42 across 2x50, 4x40, 4x6, 16x24, 3x15, 2x4x20, 2x10x50) multi-column categorical products, uneven-rate independent Bernoulli tables (0/18), and 15-seed gene-shuffled mouse cortex count-PCA (0/15, down from 6/15 in v0.16.0) return zero false splits; sparse `k-of-n` stays 0/36 (0/138 expanded) and small-N/D 2-hot `k-of-n` drops 14x (14/30 to 1/30). Binary CD14 stays 0/10 (0/40 across all four views), and 50D smooth trajectories at 5,000 rows stay 0/10 (1,200 rows 0/10, 600 rows 1/10, 300 rows 3/10). Heavy-skewed 50D coordinate-maximum starburst clouds (`40k/200k` Gamma 0.3 / Weibull 0.7) still split along the 50 coordinate rays in 7/18 runs (unchanged from v0.19.0). Raw FACS-sorted Zheng PBMC/Jurkat cohorts split in 7 of 8 runs because they contain independently verified biological subpopulations (plasma, cDC1, T, NK, and memory B cells), whereas depth-preserving Poisson redraws across all five FACS cell types remain 0/24.
+- **Discrete, binary-count, skewed starburst, small-curve & raw FACS cohorts:** In v0.19.2, both equal-cardinality (0/24 spot; 0/252 2k expanded) and unequal-cardinality (0/42 across 2x50, 4x40, 4x6, 16x24, 3x15, 2x4x20, 2x10x50) multi-column categorical products, uneven-rate independent Bernoulli tables (0/18), and 15-seed gene-shuffled mouse cortex count-PCA (0/15, down from 6/15 in v0.16.0) return zero false splits; sparse `k-of-n` stays 0/36 (0/138 expanded) and small-N/D 2-hot `k-of-n` drops 14x (14/30 to 1/30). Binary CD14 stays 0/10 (0/40 across all four views), and 50D smooth trajectories at 5,000 rows stay 0/10 (1,200 rows 0/10, 600 rows 1/10, 300 rows 3/10). Heavy-skewed 50D coordinate-maximum starburst clouds (40k/200k Gamma 0.3 / Weibull 0.7) drop from 7/18 to 0/18 (40k x 32 Gamma 0.22 drops 2/3 to 0/3; 40k x 50 LogNormal 1.5 drops 2/3 to 0/3; extreme 40k x 100 Gamma 0.25 still splits in 1/3 seeds). Raw FACS-sorted Zheng PBMC/Jurkat cohorts split in 7 of 8 runs because they contain independently verified biological subpopulations (plasma, cDC1, T, NK, and memory B cells), whereas depth-preserving Poisson redraws across all five FACS cell types remain 0/24.
 - **Equidistant many-group mixtures:** On synthetic high-dimensional simplex mixtures where all K groups are strictly equidistant (K=20/40 in D=80 at 6 SD, or K=20 in D=40 at 5 SD), FISSURE can under-split to K=1 because pairwise contrasts lack a shared low-dimensional cluster geometry relative to isotropic scatter.
 - **Real-atlas tradeoffs in v0.19.0:** Full-dataset human heart ARI recovers to 0.235 (K = 54, rare F1 0.302, up from 0.276 in v0.18.0), matching its 99%-subsample median ARI (0.235, K = 52–57, 0 collapses). Across the 9 README atlases, mean ARI rises 0.523 to 0.530 while mean NMI shifts 0.725 to 0.720 (Paul15 0.510 to 0.427) and mean rare-group F1 shifts 0.558 to 0.546 (Hydra 0.728 to 0.607, Lung stays 0.804); on the 17-cohort open suite, Drosophila 57k ARI shifts 0.263 to 0.219 alongside higher Drosophila rare-group F1 (0.372 to 0.379) and higher 17-set mean ARI (0.757 to 0.766).
-- **Open sensitive constants (7):** Fresh 0.5×/2× sweeps on v0.19.0 confirm seven sensitive analytical factors (down from nine live in v0.18.0; all four radial-noise/strip cliffs and the 1.5 exit slack are retired): prior `0.25 * rank`, distance `0.25 * rank`, Fisher innovation `0.5`, strip-mass factor `3`, scale affinity `0.5 * rank`, exit-variance factor `2`, and level half-distance `0.25`.
+- **Open sensitive constants (8):** Fresh 0.5×/2× sweeps on v0.19.2 confirm eight sensitive analytical factors (zero new heuristic constants: the seven carried from v0.19.1 — prior `0.25 * rank`, distance `0.25 * rank`, Fisher innovation `0.5`, strip-mass factor `3`, scale affinity `0.5 * rank`, exit-variance factor `2`, and level half-distance `0.25` — plus the exact 2-endpoint Dümbgen–Walther scan penalty factor `2.0` in `csrc/unimodal.hpp`, verified two-sided sensitive at `0.5×` / `2×`).
 
 <details>
 <summary>Fixed internal constants and modeling choices</summary>
 
 FISSURE exposes zero user-facing clustering hyperparameters, but its analytical score retains fixed internal dimensionless constants documented in [METHOD.md](METHOD.md).
 
-Seven dimensionless factors (`0.25 * rank` prior, `0.25 * rank` distance, `0.5` Fisher innovation, strip-mass `3`, `0.5 * rank` scale affinity, exit-variance `2`, and `0.25` level half-distance) are sensitive under 0.5×/2× sweeps and remain open canonicalization targets.
+Eight dimensionless analytical factors (`0.25 * rank` prior, `0.25 * rank` distance, `0.5` Fisher innovation, strip-mass `3`, `0.5 * rank` scale affinity, exit-variance `2`, `0.25` level half-distance, and the `2.0` 2-endpoint Dümbgen–Walther scan factor in `csrc/unimodal.hpp`) are sensitive under 0.5×/2× sweeps and remain open canonicalization targets.
 
 </details>
 

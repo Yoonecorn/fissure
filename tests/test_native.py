@@ -895,3 +895,201 @@ def test_v0191_nearest_filter_small_d_ubsan_clean():
     ]).astype(np.float32)
     m = Fissure(device="cpu").fit(X)
     assert m.n_clusters_ == 2
+
+
+def test_v0192_grenander_lcm_exact_parity_and_starburst_cure():
+    """Verify exact Native C++ == Pure-Python Grenander LCM (<1e-12), heavy-skewed starburst cure
+    (40k x 32 Gamma(0.22) -> K=1, fails on v0.19.1), 0.05% rare-spike preservation, and exact
+    thread / permutation / scale / shift / rotation invariance."""
+    import ctypes
+    from sklearn.metrics import adjusted_rand_score
+    from fissure._core import Fissure as PyFissure
+    from fissure._stats import _grenander_lcm_bump_1d
+    from fissure._native import _native
+
+    rg = np.random.default_rng(19201)
+    for arr in (
+        rg.gamma(0.3, 1.0, 6000).astype(np.float64),
+        np.concatenate([rg.standard_normal(5000), rg.standard_normal(25) + 8.0]).astype(np.float64),
+        np.concatenate([rg.gamma(0.3, 1.0, 4900), rg.gamma(0.3, 1.0, 100) + 8.0]).astype(np.float64),
+    ):
+        py_val = _grenander_lcm_bump_1d(arr)
+        c_out = ctypes.c_double(0.0)
+        _native.serial("fissure_grenander_bump", np.ascontiguousarray(arr, dtype=np.float64), len(arr), ctypes.byref(c_out))
+        assert abs(py_val - c_out.value) < 1e-12, (py_val, c_out.value)
+
+    # Heavy-skewed coordinate-maximum starburst cure (40k x 32 Gamma(0.22) s=89742 -> K=1; K=31 on v0.19.1!)
+    X_star = np.random.default_rng(89742).gamma(0.22, 1.0, (40000, 32)).astype(np.float32)
+    assert Fissure(device="cpu").fit(X_star).n_clusters_ == 1
+
+    # 0.05% rare spike (25 cells out of 50,025 at 8 SD) preserved!
+    rr = np.random.default_rng(42)
+    X_r = np.vstack([rr.standard_normal((50000, 20)), rr.standard_normal((25, 20)) + np.r_[8.0, np.zeros(19)]]).astype(np.float32)
+    y_r = np.r_[np.zeros(50000, dtype=np.int32), np.ones(25, dtype=np.int32)]
+    mr = Fissure(device="cpu").fit(X_r)
+    assert mr.n_clusters_ == 2 and adjusted_rand_score(y_r, mr.labels_) > 0.95
+
+    # Native == Python parity + 1 vs 4 threads + scale/shift/rot/perm invariance
+    rg2 = np.random.default_rng(19202)
+    X_s = np.vstack([rg2.gamma(0.3, 1.0, (300, 16)), rg2.gamma(0.3, 1.0, (300, 16)) + 5.0]).astype(np.float32)
+    l_nat = Fissure(device="cpu").fit(X_s).labels_
+    l_py = PyFissure(device="cpu").fit(X_s).labels_
+    assert len(np.unique(l_nat)) == 2 and adjusted_rand_score(l_nat, l_py) == 1.0
+
+    old_th = _native.threads
+    try:
+        _native.threads = lambda: 1
+        l1 = Fissure(device="cpu").fit(X_s).labels_
+        _native.threads = lambda: 4
+        l4 = Fissure(device="cpu").fit(X_s).labels_
+        assert adjusted_rand_score(l1, l4) == 1.0
+    finally:
+        _native.threads = old_th
+
+    q_mat, _ = np.linalg.qr(rg2.standard_normal((16, 16)))
+    perm = rg2.permutation(len(X_s))
+    X_tr = ((X_s[perm] @ q_mat) * 3.7 - 12.5).astype(np.float32)
+    assert adjusted_rand_score(l_nat[perm], Fissure(device="cpu").fit(X_tr).labels_) == 1.0
+
+
+def test_v0192_unimodal_rowpages_external_sort_finite_and_fd_clean(tmp_path, monkeypatch):
+    """Verify forced-spill RowPages + retire_mapped (store=None) + ExternalProjSort multi-run exact parity
+    (0.0 diff vs in-memory, uint16 vs uint32 owner, and 1 vs 4 threads), genuine degenerate binary
+    mx=-inf -> 0.0 clamp (mb[0] == 0.0 in-memory AND external), $TMPDIR honoring, and fds_delta == 0."""
+    import os
+    from fissure._native import _native, _support as nsup
+
+    custom_tmp = tmp_path / "fissure_custom_tmp"
+    custom_tmp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(custom_tmp))
+
+    rg = np.random.default_rng(19299)
+    X = rg.gamma(0.22, 1.0, (12000, 32)).astype(np.float32)
+    fp = tmp_path / "x_star.dat"
+    mm = np.memmap(fp, dtype=np.float32, mode="w+", shape=X.shape)
+    mm[:] = X
+    mm.flush()
+    del mm
+    mm_ro = np.memmap(fp, dtype=np.float32, mode="r", shape=X.shape)
+
+    fd_before = len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else None
+    old_cap = _native.RowStore.capacity
+    old_th = _native.threads
+    try:
+        x_mem = nsup.Rows(X, None, False, pages=False)
+        _native.RowStore.capacity = mm_ro.nbytes // 2
+        x_pg = nsup.Rows(mm_ro, None, False, pages=True)
+        assert x_pg.store is not None and x_pg.external
+
+        owner32 = np.arange(len(X), dtype=np.uint32)
+        owner16 = np.arange(len(X), dtype=np.uint16)
+        blk = np.argmax(X, axis=1).astype(np.int32)
+        pa = np.zeros(31, dtype=np.int32)
+        pb = np.arange(1, 32, dtype=np.int32)
+
+        m_mem_t1 = np.empty(31, dtype=np.float64)
+        m_mem_t4 = np.empty(31, dtype=np.float64)
+        m_u16_t4 = np.empty(31, dtype=np.float64)
+        m_pg_t4 = np.empty(31, dtype=np.float64)
+        m_ret_t4 = np.empty(31, dtype=np.float64)
+        m_ext_t4 = np.empty(31, dtype=np.float64)
+
+        _native.threads = lambda: 1
+        _native.call("fissure_unimodal_pairs", x_mem.source.ref, None, 0, owner32, 4, blk, 32, pa, pb, 31, m_mem_t1)
+        _native.threads = lambda: 4
+        _native.call("fissure_unimodal_pairs", x_mem.source.ref, None, 0, owner32, 4, blk, 32, pa, pb, 31, m_mem_t4)
+        _native.call("fissure_unimodal_pairs", x_mem.source.ref, None, 0, owner16, 2, blk, 32, pa, pb, 31, m_u16_t4)
+        _native.call("fissure_unimodal_pairs", x_pg.source.ref, x_pg.store.handle, 1, owner16, 2, blk, 32, pa, pb, 31, m_pg_t4)
+        # Exercise windowed MADV_DONTNEED path with store=None, retire_mapped=1 (exact real fit() path after x.moments()!)
+        _native.call("fissure_unimodal_pairs", x_pg.source.ref, None, 1, owner16, 2, blk, 32, pa, pb, 31, m_ret_t4)
+        # Force multi-run ExternalProjSort (mem_cap=2500 -> 5 runs over 12,000 rows!) with store=None, retire_mapped=1
+        _native.call("fissure_unimodal_pairs_capped", x_pg.source.ref, None, 1, owner16, 2, blk, 32, pa, pb, 31, 2500, m_ext_t4)
+
+        assert float(np.max(np.abs(m_mem_t1 - m_mem_t4))) == 0.0
+        assert float(np.max(np.abs(m_mem_t4 - m_u16_t4))) == 0.0
+        assert float(np.max(np.abs(m_mem_t4 - m_pg_t4))) == 0.0
+        assert float(np.max(np.abs(m_mem_t4 - m_ret_t4))) == 0.0
+        assert float(np.max(np.abs(m_mem_t4 - m_ext_t4))) == 0.0
+        assert int((m_mem_t4 >= 0.0).sum()) > 15
+        assert np.all(np.isfinite(m_mem_t4)) and np.all(np.isfinite(m_ext_t4))
+
+        # Degenerate discrete binary tail WITH block 2 at midpoint 0.5*(e_0 + e_1) (60/60/80 rows):
+        # m_other = 80 >= 60 ACTUALLY enters Grenander LCM, hits mx = -inf, and must return exact finite 0.0 (never +inf!)
+        X_bin = np.zeros((200, 6), dtype=np.float32)
+        X_bin[:60, 0] = 1.0
+        X_bin[60:120, 1] = 1.0
+        X_bin[120:, 0] = 0.5
+        X_bin[120:, 1] = 0.5
+        x_b = nsup.Rows(X_bin, None, False, pages=False)
+        mb_mem = np.empty(1, dtype=np.float64)
+        mb_ext = np.empty(1, dtype=np.float64)
+        blk_b = np.r_[np.zeros(60, np.int32), np.ones(60, np.int32), np.full(80, 2, np.int32)]
+        _native.call("fissure_unimodal_pairs", x_b.source.ref, None, 0, np.arange(200, dtype=np.uint16), 2,
+                     blk_b, 3, np.array([0], np.int32), np.array([1], np.int32), 1, mb_mem)
+        _native.call("fissure_unimodal_pairs_capped", x_b.source.ref, None, 0, np.arange(200, dtype=np.uint16), 2,
+                     blk_b, 3, np.array([0], np.int32), np.array([1], np.int32), 1, 40, mb_ext)
+        assert mb_mem[0] == 0.0 and mb_ext[0] == 0.0
+
+        # Real end-to-end Fissure.fit(mm_mix) on a connected 3-cluster mmap confirms store=None,
+        # retire_mapped == 1, and zero-copy uint16 owner (owner_bytes == 2) even after x.moments() closes x.store!
+        X_mix = np.vstack([
+            rg.standard_normal((1200, 16)),
+            rg.standard_normal((1200, 16)) + np.r_[4.5, np.zeros(15)],
+            rg.standard_normal((1200, 16)) + np.r_[0.0, 4.5, np.zeros(14)],
+        ]).astype(np.float32)
+        fp_m = tmp_path / "x_mix.dat"
+        mm_m = np.memmap(fp_m, dtype=np.float32, mode="w+", shape=X_mix.shape)
+        mm_m[:] = X_mix
+        mm_m.flush()
+        del mm_m
+        mm_mix = np.memmap(fp_m, dtype=np.float32, mode="r", shape=X_mix.shape)
+        _native.RowStore.capacity = mm_mix.nbytes // 2
+        seen_retire = []
+        orig_call = _native.call
+        def spy_call(name, *args):
+            if name == "fissure_unimodal_pairs":
+                seen_retire.append((args[1] is None, int(args[2]), int(args[4])))
+            return orig_call(name, *args)
+        monkeypatch.setattr(_native, "call", spy_call)
+        m_fit = Fissure("cpu").fit(mm_mix)
+        assert m_fit.n_clusters_ == 3
+        assert seen_retire and all(s_none and r == 1 and ob == 2 for s_none, r, ob in seen_retire)
+        del m_fit, mm_mix
+
+        x_pg.store.close()
+    finally:
+        _native.RowStore.capacity = old_cap
+        _native.threads = old_th
+    del mm_ro
+    # Zero leftover files in custom $TMPDIR and zero leaked file descriptors!
+    assert list(custom_tmp.iterdir()) == []
+    if fd_before is not None:
+        assert len(os.listdir("/proc/self/fd")) - fd_before == 0
+
+
+def test_v0192_unimodal_wide_column_parallel_branch_parity():
+    """Verify wide-table column-parallel branch (nb * d > 262,144) matches 1-thread exact parity and stays finite."""
+    from fissure._native import _native, _support as nsup
+
+    # 20 blocks x 14,000 cols => nb * d = 280,000 > 262,144 (triggers wide column-parallel Pass 1!)
+    rg = np.random.default_rng(19300)
+    X = rg.gamma(0.35, 1.0, (400, 14000)).astype(np.float32)
+    x_w = nsup.Rows(X, None, False, pages=False)
+    owner = np.arange(400, dtype=np.uint16)
+    blk = (np.arange(400) % 20).astype(np.int32)
+    pa = np.zeros(19, dtype=np.int32)
+    pb = np.arange(1, 20, dtype=np.int32)
+    m_t1 = np.empty(19, dtype=np.float64)
+    m_t4 = np.empty(19, dtype=np.float64)
+
+    old_th = _native.threads
+    try:
+        _native.threads = lambda: 1
+        _native.call("fissure_unimodal_pairs", x_w.source.ref, None, 0, owner, 2, blk, 20, pa, pb, 19, m_t1)
+        _native.threads = lambda: 4
+        _native.call("fissure_unimodal_pairs", x_w.source.ref, None, 0, owner, 2, blk, 20, pa, pb, 19, m_t4)
+    finally:
+        _native.threads = old_th
+
+    assert float(np.max(np.abs(m_t1 - m_t4))) == 0.0
+    assert np.all(np.isfinite(m_t4))

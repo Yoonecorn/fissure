@@ -170,7 +170,7 @@ $$
 \lambda_{ij} = \frac{\delta_{ij}^T Q \delta_{ij}}{\delta_{ij}^T B \delta_{ij}},
 $$
 
-which is invariant to translation, scaling, orthogonal rotation, and row or column permutation, and reduces identically to a constant when all directions relax at the same rate. Reusing the grounded mouth voltage $u$ already solved by conjugate gradients on block $A$ (with $u = 0$ outside $A$ and stationary mean $H_A = 1 + C_A R_A - 1 = C_A R_A$), accumulate in one edge pass
+which is invariant to translation, scaling, orthogonal rotation, and row or column permutation, and reduces identically to a constant when all directions relax at the same rate. Reusing the grounded mouth voltage $u$ already solved by conjugate gradients on block $A$ (with $u = 0$ outside $A$ and stationary mean $H_A = 1 + r_A = C_A R_A$, where $r_A = C_A R_A - 1$ is the excess resistance), accumulate in one edge pass
 
 $$
 P_A = \sum_{i,j\in A} \frac{W_{ij}}{\lambda_{ij}}, \qquad
@@ -178,7 +178,7 @@ J_A = \sum_{\substack{i<j \\ i,j\in A}} \frac{E_{ij}(u_i - u_j)^2}{\lambda_{ij}}
 \ell_A^2 = \left(1 - \frac{V_A}{V}\right) H_A^2 \frac{P_A}{J_A}.
 $$
 
-In a product of independent factors of **arbitrary** cardinalities, $\ell_A^2$ equals **exactly twice** the variance $\mathrm{var}(A)$ inside any subset of levels of any factor (reducing identically to $R_A V_A (1 - V_A/V)(1 - q_A)$ when $\lambda_{ij}$ is constant). For tall tables ($n \ge d$), $B$ and $Q$ are evaluated in 64-column slabs via $G = V^{-1}(D-W)X_c$ and $H = V^{-1}(D-W)U$ without ever allocating a $d \times d$ matrix; for wide tables ($n < d$), the exact dual Gram form $G_{XX} = X_c X_c^T$ avoids $d \times d$ storage entirely.
+In a product of independent factors of **arbitrary** cardinalities, $\ell_A^2$ is bounded above by **twice** the variance $\mathrm{var}(A)$ inside any subset of levels of any factor (with equality on every single level) (reducing identically to $R_A V_A (1 - V_A/V)(1 - q_A)$ when $\lambda_{ij}$ is constant). For tall tables ($n \ge d$), $B$ and $Q$ are evaluated in 64-column slabs via $G = V^{-1}(D-W)X_c$ and $H = V^{-1}(D-W)U$ without ever allocating a $d \times d$ matrix; for wide tables ($n < d$), the exact dual Gram form $G_{XX} = X_c X_c^T$ avoids $d \times d$ storage entirely.
 
 A real group holds the walk longer. So does a crowd of rows that chance makes: $m$ rows where $m/t$ are expected have exits that resist $t$ times as well. A Poisson count of mean $m/t$ reaches $m$ at a price of $m(\log t-1+1/t)$ nats, and a table has $Nt/m$ places where $m/t$ rows are expected. The largest crowd that chance makes has
 
@@ -187,6 +187,16 @@ m\left(\log t_m-1+\frac1{t_m}\right)=\log\frac{Nt_m}m .
 $$
 
 For eight of 10,000 rows $t=7.4$, for a thousand of them $1.07$. A single row is a crowd of any size. When no pair is joined by the direct contact rule above, every forest contact between two blocks $A,B$ that are **both** open ($\ell^2/(2\,\mathrm{var})\le t_m$, with $m$ the rows of the smaller block, since both meet at the same contact) is closed together in one sweep, and direct contact testing then resumes.
+
+### Unimodal tail sectors without tuning parameters
+
+On heavy-skewed high-dimensional clouds (such as independent $\mathrm{Gamma}(0.3)$ or $\mathrm{Weibull}(0.7)$ coordinates), the largest coordinate in each row carves out $d$ coordinate-maximum starburst rays. Isolating any pair of rays omits the bulk near the origin, creating a false pairwise chasm while 1D diffusion down each ray resists aggregate exit. When velocity-clock exits stall, FISSURE checks each remaining forest contact $(A, B)$ with the exact, knot-free Grenander (1956) Least Concave Majorant (LCM) of the right-tail empirical CDF on $t \ge \mathrm{median}(t)$: along any chord $[x_a, x_c]$ of the LCM with interior point $x_m$, conditional on the order statistics $(x_a, x_m, x_c)$ the interior counts $n_1 = k_m - k_a - 1$ and $n_2 = k_c - k_m - 1$ ($n = n_1 + n_2$) have exact binomial log-likelihood ratio against every non-increasing density
+
+$$
+T(a, m, c) = n_2 \log\frac{n_2 / n}{p_0} + n_1 \log\frac{n_1 / n}{1 - p_0}, \qquad p_0 = \frac{x_c - x_m}{x_c - x_a},
+$$
+
+penalized by the exact two-endpoint multiscale scan bound $2\log(e M / n)$ over the $M$ right-tail points. A contact $(A, B)$ is closed when (i) neither block exhibits a positive excess bump along its ray $\mathbf u_A = (\mu_A - \mu_{\mathrm{all}})/\Vert\mu_A - \mu_{\mathrm{all}}\Vert$ on all rows, and (ii) neither direction $\pm\mathbf u_{AB} = \pm(\mu_A - \mu_B)/\Vert\mu_A - \mu_B\Vert$ exhibits a positive excess bump on the rows inside the $D$-dimensional Euclidean ball centered at $m_{AB} = \tfrac12(\mu_A + \mu_B)$ of radius $r_{AB} = \mathrm{RMS}_{x \in A \cup B}\Vert x - m_{AB}\Vert$ (excluding distant orthogonal clusters that would otherwise shadow a genuine valley, and applying only when rows from other blocks physically occupy that ball with at least $\min(|A|, |B|)$ rows so direct two-block separations are never overridden). This test introduces zero tuning parameters, streams rows in bounded chunks with no dataset-size cutoff, and is invariant to translation, scaling, orthogonal rotation, and row or column permutation.
 
 ## What the rows themselves say
 

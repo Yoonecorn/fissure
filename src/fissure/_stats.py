@@ -986,6 +986,8 @@ def coarsen(x, dimension, owner, coarse, z, w, energy, variation, clock, spread=
                 continue
             # What leaks over all contacts together closes at once.
             sweep = [(i, j, m) for i, j in forest if (m := open_(i, j)) >= 0.0]
+            if not sweep and forest:
+                sweep = _unimodal_sweep_py(x, owner, z, group, forest)
             if not sweep:
                 break
             into = list(range(k))
@@ -1000,6 +1002,152 @@ def coarsen(x, dimension, owner, coarse, z, w, energy, variation, clock, spread=
 
     final = groups()
     return final[z].astype(z.dtype), pairs, merges, blocks.level(final)
+
+
+
+
+def _grenander_lcm_bump_1d(t_vals, mark=None):
+    """Exact knot-free O(M) Grenander (1956) Least Concave Majorant chord binomial LLR on t >= median(t)."""
+    n = len(t_vals)
+    if n < 4:
+        return -math.inf
+    ta = np.asarray(t_vals, dtype=np.float64)
+    order = np.argsort(ta, kind="mergesort")
+    ts = ta[order]
+    ms = None if mark is None else np.asarray(mark, dtype=np.int64)[order]
+    t0 = float(ts[n // 2] if (n & 1) else 0.5 * (ts[n // 2 - 1] + ts[n // 2]))
+    i0 = int(np.searchsorted(ts, t0, side="left"))
+    tail = ts[i0:]
+    m_cnt = len(tail)
+    if m_cnt < 4:
+        return -math.inf
+    keep = np.empty(m_cnt, dtype=bool)
+    keep[:-1] = tail[:-1] < tail[1:]
+    keep[-1] = True
+    ux_t = tail[keep]
+    uk_t = (np.nonzero(keep)[0] + 1).astype(np.float64)
+    ub_t = None if ms is None else np.cumsum(ms[i0:])[keep]
+    if t0 < float(tail[0]):
+        ux = np.concatenate(([t0], ux_t))
+        uk = np.concatenate(([0.0], uk_t))
+        ub = None if ub_t is None else np.concatenate(([0], ub_t))
+    else:
+        ux, uk, ub = ux_t, uk_t, ub_t
+    if len(ux) < 3:
+        return -math.inf
+    hull = []
+    ux_l, uk_l = ux.tolist(), uk.tolist()
+    for i, (xk, yk) in enumerate(zip(ux_l, uk_l)):
+        while len(hull) >= 2:
+            h1, h2 = hull[-2], hull[-1]
+            if (uk_l[h2] - uk_l[h1]) * (xk - ux_l[h2]) <= (yk - uk_l[h2]) * (ux_l[h2] - ux_l[h1]):
+                hull.pop()
+            else:
+                break
+        hull.append(i)
+    e_m = math.e * m_cnt
+    best = -math.inf
+    for ci in range(len(hull) - 1):
+        ia, ic = hull[ci], hull[ci + 1]
+        if ic - ia < 2:
+            continue
+        xa, ka, xc, kc = ux[ia], uk[ia], ux[ic], uk[ic]
+        l_tot = xc - xa
+        if not (l_tot > 0.0):
+            continue
+        xm = ux[ia + 1 : ic]
+        km = uk[ia + 1 : ic]
+        l1 = xm - xa
+        l2 = xc - xm
+        n1 = np.maximum(km - ka - 1.0, 0.0)
+        n2 = np.maximum(kc - km - 1.0, 0.0)
+        nt = n1 + n2
+        p0 = l2 / l_tot
+        valid = (l1 > 0.0) & (l2 > 0.0) & (nt >= 1.0) & (n2 > nt * p0)
+        if ub is not None:
+            valid &= (ub[ic] - ub[ia + 1 : ic]) > 0
+        if not np.any(valid):
+            continue
+        n1v, n2v, ntv, p0v = n1[valid], n2[valid], nt[valid], p0[valid]
+        phv = n2v / ntv
+        t_val = n2v * np.log(phv / p0v) + np.where(n1v > 0.0, n1v * np.log(np.maximum(1.0 - phv, 1e-300) / (1.0 - p0v)), 0.0)
+        pen = t_val - 2.0 * np.log(e_m / ntv)
+        mx = float(pen.max())
+        if mx > best:
+            best = mx
+    return best
+
+
+def _unimodal_sweep_py(x, owner, z, group, forest):
+    """Exact pure-Python mirror of C++20 fissure_unimodal_pairs in normalized coordinates."""
+    n = len(owner)
+    if not forest or n < 4:
+        return []
+    k_blk = len(group)
+    active = [b for b in range(k_blk) if group[b] is not None]
+    if len(active) < 2:
+        return []
+    blk_of_site = np.full(len(z), -1, dtype=np.int32)
+    for idx_b, b in enumerate(active):
+        blk_of_site[group[b]] = idx_b
+    row_blk = blk_of_site[owner]
+    b_to_idx = {b: idx_b for idx_b, b in enumerate(active)}
+    x_norm = np.vstack([x._normalized(sl) for sl in tiles(len(x), x.shape[1])]).astype(np.float64, copy=False)
+    x_sq = np.einsum("ij,ij->i", x_norm, x_norm)
+    nb = len(active)
+    mu = np.zeros((nb, x_norm.shape[1]), dtype=np.float64)
+    cnt = np.zeros(nb, dtype=np.int64)
+    for idx_b in range(nb):
+        mb = (row_blk == idx_b)
+        c_b = int(mb.sum())
+        cnt[idx_b] = c_b
+        if c_b > 0:
+            mu[idx_b] = x_norm[mb].mean(axis=0)
+    mu_all = x_norm.mean(axis=0)
+    needed = set()
+    for i, j in forest:
+        needed.add(b_to_idx[i])
+        needed.add(b_to_idx[j])
+    ray_bump = {}
+    for idx_b in needed:
+        if cnt[idx_b] <= 0:
+            ray_bump[idx_b] = 1.0
+            continue
+        ub = mu[idx_b] - mu_all
+        nrm = float(np.linalg.norm(ub))
+        if not (nrm > 1e-12):
+            ray_bump[idx_b] = -1.0
+            continue
+        ray_bump[idx_b] = _grenander_lcm_bump_1d(x_norm @ (ub / nrm), mark=(row_blk == idx_b))
+    found = []
+    for i, j in forest:
+        bi, bj = b_to_idx[i], b_to_idx[j]
+        if cnt[bi] <= 0 or cnt[bj] <= 0:
+            continue
+        if ray_bump.get(bi, 1.0) > 0.0 or ray_bump.get(bj, 1.0) > 0.0:
+            continue
+        delta = mu[bi] - mu[bj]
+        nrm = float(np.linalg.norm(delta))
+        if not (nrm > 1e-12):
+            continue
+        u = delta / nrm
+        mid = 0.5 * (mu[bi] + mu[bj])
+        d2 = x_sq - 2.0 * (x_norm @ mid) + float(np.dot(mid, mid))
+        m_ij = (row_blk == bi) | (row_blk == bj)
+        r2_ij = float(np.mean(d2[m_ij]))
+        m_other = int(np.sum((~m_ij) & (d2 <= r2_ij)))
+        if m_other < min(int(cnt[bi]), int(cnt[bj])):
+            continue
+        in_ball = m_ij | (d2 <= r2_ij)
+        t_ball = x_norm[in_ball] @ u
+        rb_ball = row_blk[in_ball]
+        pen_pos = _grenander_lcm_bump_1d(t_ball, mark=(rb_ball == bi))
+        if pen_pos > 0.0:
+            continue
+        mx = max(pen_pos, _grenander_lcm_bump_1d(-t_ball, mark=(rb_ball == bj)))
+        if mx <= 0.0:
+            found.append((i, j, -mx if math.isfinite(mx) else 0.0))
+    return found
 
 
 def _edges(quotient):

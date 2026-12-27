@@ -35,7 +35,7 @@
           "nmi": 0.7435,
           "noise_frac": 0.0,
           "rare_f1": 0.8043,
-          "time_s": 3.4,
+          "time_s": 1.95,
           "macro_f1": 0.6969
         },
         "fissure_gpu": {
@@ -125,7 +125,7 @@
           "nmi": 0.693,
           "noise_frac": 0.0,
           "rare_f1": 0.4325,
-          "time_s": 1.7,
+          "time_s": 0.9,
           "macro_f1": 0.5969
         },
         "fissure_gpu": {
@@ -215,7 +215,7 @@
           "nmi": 0.427,
           "noise_frac": 0.0,
           "rare_f1": 0.0216,
-          "time_s": 0.19,
+          "time_s": 0.11,
           "macro_f1": 0.2804
         },
         "fissure_gpu": {
@@ -305,7 +305,7 @@
           "nmi": 0.9191,
           "noise_frac": 0.0,
           "rare_f1": 0.9286,
-          "time_s": 0.18,
+          "time_s": 0.09,
           "macro_f1": 0.9546
         },
         "fissure_gpu": {
@@ -886,7 +886,7 @@
       "min_k": 8
     }
   },
-  "version": "0.19.1",
+  "version": "0.19.2",
   "open17_v0170": {
     "composite": 0.783219,
     "mean_ari": 0.75698,
@@ -1024,7 +1024,7 @@
           "wall_s": 1.8,
           "vmhwm_gb": 0.246
         },
-        "HY_zero_dxd": {
+        "v0.19.1": {
           "K": 1,
           "wall_s": 2.7,
           "vmhwm_gb": 0.291
@@ -1036,7 +1036,7 @@
           "wall_s": 4.55,
           "vmhwm_gb": 0.313
         },
-        "HY_zero_dxd": {
+        "v0.19.1": {
           "K": 1,
           "wall_s": 7.63,
           "vmhwm_gb": 0.576
@@ -1048,7 +1048,7 @@
           "wall_s": 12.5,
           "vmhwm_gb": 0.554
         },
-        "HY_zero_dxd": {
+        "v0.19.1": {
           "K": 1,
           "wall_s": 23.91,
           "vmhwm_gb": 1.563
@@ -1060,7 +1060,7 @@
           "wall_s": 29.45,
           "vmhwm_gb": 0.932
         },
-        "HY_zero_dxd": {
+        "v0.19.1": {
           "K": 1,
           "wall_s": 36.08,
           "vmhwm_gb": 1.192
@@ -1072,12 +1072,38 @@
           "wall_s": 69.51,
           "vmhwm_gb": 1.755
         },
-        "HY_zero_dxd": {
+        "v0.19.1": {
           "K": 1,
           "wall_s": 60.9,
           "vmhwm_gb": 1.893
         }
       }
     }
+  },
+  "open17_v0192": {
+    "composite": 0.79054,
+    "ari": 0.766584,
+    "nmi": 0.806287,
+    "macro_f1": 0.79875,
+    "rare_f1": 0.573852,
+    "abs_log_k_error": 0.299032,
+    "rare_5sets": {
+      "macosko2015_retina": 0.233308,
+      "davie2018_drosophila_57k": 0.380157,
+      "zheng2017_pbmc68k": 0.414293,
+      "zheng_facs_rare_0p2pct": 0.876263,
+      "zheng_facs_rare_0p5pct": 0.965241
+    }
+  },
+  "starbursts_v0192": {
+    "skewed_50d_40k_200k_fp": 0,
+    "skewed_50d_40k_200k_total": 18,
+    "gamma_0p22_40kx32_fp": 0,
+    "gamma_0p22_40kx32_total": 3,
+    "lognormal_1p5_40kx50_fp": 0,
+    "lognormal_1p5_200kx50_fp": 0,
+    "rare50k_0p05pct_k": 6,
+    "rare50k_0p05pct_ari": 0.9983,
+    "weibull_0p65_shift8_preserved": "3/3 (K=75)"
   }
 }

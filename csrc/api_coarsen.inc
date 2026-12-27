@@ -96,3 +96,47 @@ extern "C" int fissure_least(i64 n, const u32* rows, const u16* owner, const i32
     }
   });
 }
+
+extern "C" int fissure_grenander_bump(const double* t, i64 n, double* out) {
+  return guard([&] {
+    std::vector<double> buf(t, t + std::max<i64>(0, n));
+    *out = grenander_lcm_bump_inplace(buf.data(), n);
+  });
+}
+
+extern "C" int fissure_unimodal_pairs(
+    const Source* s,
+    const RowPages* store,
+    i64 retire_mapped,
+    const void* owner,
+    i64 owner_bytes,
+    const i32* blk_of_site,
+    i64 n_blocks,
+    const i32* pair_a,
+    const i32* pair_b,
+    i64 n_pairs,
+    double* out_margin,
+    int threads) {
+  return guard([&] {
+    unimodal_pairs(*s, store, retire_mapped != 0, owner, owner_bytes, blk_of_site, static_cast<i32>(n_blocks), pair_a, pair_b, n_pairs, out_margin, threads);
+  });
+}
+
+extern "C" int fissure_unimodal_pairs_capped(
+    const Source* s,
+    const RowPages* store,
+    i64 retire_mapped,
+    const void* owner,
+    i64 owner_bytes,
+    const i32* blk_of_site,
+    i64 n_blocks,
+    const i32* pair_a,
+    const i32* pair_b,
+    i64 n_pairs,
+    i64 mem_cap,
+    double* out_margin,
+    int threads) {
+  return guard([&] {
+    unimodal_pairs(*s, store, retire_mapped != 0, owner, owner_bytes, blk_of_site, static_cast<i32>(n_blocks), pair_a, pair_b, n_pairs, out_margin, threads, mem_cap);
+  });
+}
