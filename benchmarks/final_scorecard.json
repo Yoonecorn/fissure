@@ -35,7 +35,7 @@
           "nmi": 0.7427,
           "noise_frac": 0.0,
           "rare_f1": 0.8043,
-          "time_s": 3.78,
+          "time_s": 4.14,
           "macro_f1": 0.6903,
           "k": 45
         },
@@ -126,7 +126,7 @@
           "nmi": 0.6941,
           "noise_frac": 0.0,
           "rare_f1": 0.4325,
-          "time_s": 2.09,
+          "time_s": 2.07,
           "macro_f1": 0.5974,
           "k": 39
         },
@@ -217,7 +217,7 @@
           "nmi": 0.427,
           "noise_frac": 0.0,
           "rare_f1": 0.0216,
-          "time_s": 0.22,
+          "time_s": 0.21,
           "macro_f1": 0.2804,
           "k": 4
         },
@@ -308,7 +308,7 @@
           "nmi": 0.9191,
           "noise_frac": 0.0,
           "rare_f1": 0.9286,
-          "time_s": 0.16,
+          "time_s": 0.17,
           "macro_f1": 0.9546,
           "k": 8
         },
@@ -389,7 +389,7 @@
       "true_K": 8
     }
   },
-  "date": "2026-12-27",
+  "date": "2026-12-28",
   "dev_fissure_cpu": {
     "fmnist_70k": {
       "ari": 0.4452,
@@ -397,7 +397,7 @@
       "k_pred": 11,
       "nmi": 0.6591,
       "noise_frac": 0.0,
-      "time_s": 6.23,
+      "time_s": 6.8,
       "macro_f1": 0.6102,
       "k": 11
     },
@@ -408,7 +408,7 @@
       "nmi": 0.6006,
       "noise_frac": 0.0,
       "rare_f1": 0.3018,
-      "time_s": 6.52,
+      "time_s": 6.78,
       "macro_f1": 0.3133,
       "k": 58
     },
@@ -430,7 +430,7 @@
       "nmi": 0.8361,
       "noise_frac": 0.0,
       "rare_f1": 0.6073,
-      "time_s": 2.67,
+      "time_s": 2.76,
       "macro_f1": 0.6878,
       "k": 32
     },
@@ -441,7 +441,7 @@
       "nmi": 0.6964,
       "noise_frac": 0.0,
       "rare_f1": 0.7281,
-      "time_s": 3.29,
+      "time_s": 3.52,
       "macro_f1": 0.6006,
       "k": 41
     },
@@ -451,7 +451,7 @@
       "k_pred": 10,
       "nmi": 0.9059,
       "noise_frac": 0.0,
-      "time_s": 5.11,
+      "time_s": 5.91,
       "macro_f1": 0.9621,
       "k": 10
     },
@@ -697,14 +697,15 @@
       "wall_s": 261.3
     },
     "atlas_10M_20cls_rare": {
-      "ari": 1.0,
+      "ari": 1,
       "d": 32,
-      "host_rss_mib": 3807.3,
+      "host_rss_mib": 2862.4,
       "k_pred": 20,
       "n": 10000000,
-      "rare_f1": 1.0,
-      "vram_gib": 2.34,
-      "wall_s": 13.51
+      "rare_f1": 1,
+      "vram_gib": 1.29,
+      "wall_s": 59.25,
+      "gpu": "NVIDIA L4 (same-GPU paired r-56c475c2; 50ms continuous peak VRAM)"
     },
     "atlas_1M_20cls_rare": {
       "ari": 1.0,
@@ -753,7 +754,8 @@
       "n": 10000000,
       "peak_vram_gib": 2.34,
       "rare_f1": 1.0,
-      "time_s": 13.51
+      "time_s": 13.51,
+      "gpu_note": "v0.16.0 H100 reference; v0.23.0 paired NVIDIA L4 measurement (59.25 s, 1.29 GiB VRAM) is recorded in megascale.atlas_10M_20cls_rare"
     },
     "atlas_1M_20cls_rare": {
       "ari": 1.0,
@@ -894,18 +896,18 @@
       "min_k": 8
     }
   },
-  "version": "0.21.0",
+  "version": "0.23.0",
   "accuracy_measured_on": {
-    "dev_fissure_cpu": "0.21.0",
+    "dev_fissure_cpu": "0.23.0",
     "dev_fissure_gpu": "0.19.2 or earlier",
-    "blind_holdout.fissure_cpu": "0.21.0",
+    "blind_holdout.fissure_cpu": "0.23.0",
     "blind_holdout.fissure_gpu": "0.19.2 or earlier",
-    "hierarchy_consistency": "0.21.0",
-    "megascale.atlas_1M_20cls_rare": "0.21.0",
-    "megascale.atlas_10M_20cls_rare": "0.21.0",
-    "megascale_gpu.null_1M_32d": "0.21.0",
-    "external_validation.trachea_gse103354": "0.21.0",
-    "note": "Accuracy and cluster counts only. CPU times of the nine labelled datasets are from the same 0.21.0 run as their accuracy. gpu_cpu_ari is from 0.19.2 or earlier. Times and memory of the simulated inputs were measured on 0.16.0."
+    "hierarchy_consistency": "0.23.0",
+    "megascale.atlas_1M_20cls_rare": "0.23.0",
+    "megascale.atlas_10M_20cls_rare": "0.23.0",
+    "megascale_gpu.null_1M_32d": "0.23.0",
+    "external_validation.trachea_gse103354": "0.23.0",
+    "note": "Accuracy and cluster counts only. CPU times of all nine labelled datasets are from the same 0.23.0 run as their accuracy. gpu_cpu_ari is from 0.19.2 or earlier. Times and memory of the 100M/nested 10M/null simulated inputs were measured on 0.16.0 (paired 0.23.0 1M/10M/40M L4 receipts recorded below)."
   },
   "open17_v0170": {
     "composite": 0.783219,
@@ -1357,6 +1359,109 @@
         "l4_gpu_wall_s": 31.3325,
         "l4_gpu_vmhwm_mb": 1361.88,
         "l4_gpu_peak_vram_mb": 763.0
+      }
+    }
+  },
+  "open17_v0230": {
+    "composite": 0.79294,
+    "mean_ari": 0.767662,
+    "mean_nmi": 0.807107,
+    "mean_macro_f1": 0.80405,
+    "mean_rare_f1": 0.599078,
+    "mean_k_error": 0.334942,
+    "cpu_8vcpu_total_wall_s": 34.7,
+    "cpu_8vcpu_median_wall_s": 0.2916,
+    "cpu_8vcpu_vmhwm_gb": 0.5283,
+    "l4_gpu_total_wall_s": 61.017,
+    "l4_gpu_median_wall_s": 0.6619,
+    "l4_gpu_vmhwm_mb": 901.3,
+    "sha_diffs_vs_v0210": 0,
+    "cuda_eq_cpu_17_of_17": true,
+    "rare_5sets": {
+      "macosko2015_retina": 0.312891,
+      "davie2018_drosophila_57k": 0.426705,
+      "zheng2017_pbmc68k": 0.414293,
+      "zheng_facs_rare_0p2pct": 0.876263,
+      "zheng_facs_rare_0p5pct": 0.965241
+    }
+  },
+  "readme9_v0230": {
+    "mean_ari": 0.530177,
+    "mean_nmi": 0.720119,
+    "mean_rare_f1": 0.546308,
+    "cpu_8core_wall_sum_s": 32.36,
+    "cpu_8core_wall_med_s": 3.5195,
+    "cpu_8core_vmhwm_gb": 0.6269,
+    "sha_diffs_vs_v0210": 0
+  },
+  "starbursts_v0230": {
+    "skew140_fp": 0,
+    "skew140_total": 140,
+    "skewed_50d_fp": 0,
+    "skewed_50d_total": 18
+  },
+  "v0230_l4_hard8gib": {
+    "source": "r-56c475c2 (pre-created /tmp/m40.bin in separate setup subprocess)",
+    "base_40m": {
+      "all_zero": true,
+      "host_mb": 3017.2,
+      "k": 1,
+      "peak_vram_mb": 8748,
+      "wall_s": 52.58
+    },
+    "head_40m": {
+      "all_zero": true,
+      "host_mb": 2794.8,
+      "k": 1,
+      "peak_vram_mb": 8748,
+      "wall_s": 50.85
+    }
+  },
+  "v0230_paired_1M_x_32": {
+    "cpu_base": {
+      "1m_null_k": 1,
+      "1m_null_s": 11.033,
+      "1m_null_sha": "8dbe5f139fd946d4",
+      "1m_rare20_k": 20,
+      "1m_rare20_s": 32.564,
+      "1m_rare20_sha": "f53aeda89c0b03de",
+      "vmhwm_gb": 0.7479
+    },
+    "cpu_head": {
+      "1m_null_k": 1,
+      "1m_null_s": 10.94,
+      "1m_null_sha": "8dbe5f139fd946d4",
+      "1m_rare20_k": 20,
+      "1m_rare20_s": 34.915,
+      "1m_rare20_sha": "f53aeda89c0b03de",
+      "vmhwm_gb": 0.7533
+    },
+    "l4_base": {
+      "1m_null": {
+        "k": 1,
+        "peak_vram_mib": 601,
+        "s": 4.398,
+        "sha": "8dbe5f139fd946d4"
+      },
+      "1m_rare20": {
+        "k": 20,
+        "peak_vram_mib": 733,
+        "s": 29.272,
+        "sha": "f53aeda89c0b03de"
+      }
+    },
+    "l4_head": {
+      "1m_null": {
+        "k": 1,
+        "peak_vram_mib": 601,
+        "s": 4.184,
+        "sha": "8dbe5f139fd946d4"
+      },
+      "1m_rare20": {
+        "k": 20,
+        "peak_vram_mib": 733,
+        "s": 28.561,
+        "sha": "f53aeda89c0b03de"
       }
     }
   }

@@ -667,7 +667,7 @@ inline bool meet_graph(Gpu& gpu, const Source& sites, const i64* counts, const i
 // first member; there W is the expectation over one uniform order of the shell
 // shared by both ends.
 inline void build_contacts(const Source& sites, const double* spread, const u16* idx, i64 stride, i64 columns, const Support& s, Contacts& g,
-                           int threads, const double* saved = nullptr) {
+                           int threads, const double* saved = nullptr, const double* tau = nullptr) {
   const i64 n = sites.n, d = sites.d;
   Buffer<i64> sizes(n), start(n + 1);
   for (i64 i = 0; i < n; ++i) {
@@ -687,7 +687,7 @@ inline void build_contacts(const Source& sites, const double* spread, const u16*
         for (i64 t = 0; t < columns; ++t) {
           const i64 j = idx[i * stride + t];
           if (t + 8 < columns) gauge.expect(idx[i * stride + t + 8]);
-          d2[static_cast<std::size_t>(t)] = gauge(j) + (spread ? spread[i] + spread[j] : 0.0);
+          d2[static_cast<std::size_t>(t)] = gauge(j) + (spread ? spread[i] + spread[j] : 0.0) + (tau ? std::abs(tau[i] - tau[j]) : 0.0);
         }
       }
       const i64 m = sizes[i];
@@ -724,7 +724,7 @@ inline void build_contacts(const Source& sites, const double* spread, const u16*
     // Kernel values follow their neighbour through a sort by id.
     Buffer<u16> col(start[n]);
     Buffer<double> k(start[n]);
-    const bool measured = saved && !spread;
+    const bool measured = saved && !spread && !tau;
     Buffer<double> radius(measured ? start[n] : 0);
     parallel_for(n, 1024, threads, [&](i64 a, i64 b, int) {
       std::vector<u32> row;
@@ -797,10 +797,11 @@ inline void build_contacts(const Source& sites, const double* spread, const u16*
   Within(sites, Ranking{0, spread, spread}, reach.data(), threads).run([&](i64 i, const std::vector<u16>& id, const std::vector<double>& d2) {
     const double lo = last[i] - slack[i], hi = last[i] + slack[i];
     for (std::size_t t = 0; t < id.size(); ++t) {
-      if (!(d2[t] <= hi)) continue;
-      const bool in = d2[t] < lo;
+      const double dj = d2[t] + (tau ? std::abs(tau[i] - tau[id[t]]) : 0.0);
+      if (!(dj <= hi)) continue;
+      const bool in = dj < lo;
       ids[static_cast<std::size_t>(i)].push_back(id[t]);
-      squares[static_cast<std::size_t>(i)].push_back(in ? d2[t] : last[i]);
+      squares[static_cast<std::size_t>(i)].push_back(in ? dj : last[i]);
       ++(in ? inside[i] : tied[i]);
     }
   });

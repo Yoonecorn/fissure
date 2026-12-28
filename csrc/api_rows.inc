@@ -193,3 +193,8 @@ extern "C" int fissure_stage(const Source* s, const i64* start, const u32* item,
 extern "C" int fissure_unstage(i64 file, i64 offset, i64 bytes, u8* rows) {
   return guard([&] { RowPages::transfer(static_cast<int>(file), false, offset, rows, bytes); });
 }
+
+extern "C" int fissure_row_hash(const void* data, i64 n, i64 d, int dtype_code,
+                                u64* out_row, u64* out_agg, int threads) {
+  return guard([&] { row_multiset_hash(data, n, d, dtype_code, out_row, out_agg, threads); });
+}

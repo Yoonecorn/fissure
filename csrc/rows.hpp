@@ -4,6 +4,7 @@
 #include "gpu.hpp"
 #include "spectrum.hpp"
 #include "pages.hpp"
+#include "clock.hpp"
 
 namespace fissure {
 
@@ -217,7 +218,7 @@ inline void landmarks(const Source& s, const u32* rows, i64 atoms, i64 h, i64 ca
     pilot[static_cast<std::size_t>(p)] = static_cast<i64>(static_cast<unsigned __int128>(2 * p + 1) * static_cast<unsigned __int128>(atoms) / static_cast<unsigned __int128>(2 * h));
   }
   PilotChart chart(atoms, h);
-  Buffer<float> value(atoms);
+  Buffer<double> value(atoms);
   {
     std::vector<u32> seed, atom;
     Buffer<u8> copy;
@@ -231,7 +232,7 @@ inline void landmarks(const Source& s, const u32* rows, i64 atoms, i64 h, i64 ca
           ref, query, &want, 1, threads,
           [&](int, i64 i, const u32* id, const double* d2, i64) {
             chart.set(first + i, id[0]);
-            value[first + i] = static_cast<float>(std::sqrt(d2[0]));
+            value[first + i] = std::sqrt(d2[0]);
           },
           grouped);
     };
@@ -261,16 +262,16 @@ inline void landmarks(const Source& s, const u32* rows, i64 atoms, i64 h, i64 ca
              0);
     if (cover) cover->take(ref, atoms, value.data(), chart);
   }
-  for (i64 p : pilot) value[p] = -1.0f;
+  for (i64 p : pilot) value[p] = -1.0;
   // Leverage of each atom in two projectors: one intercept per chart, and the
   // remaining variation of squared distance to the pilot. Each has unit total.
   std::vector<i64> count(static_cast<std::size_t>(h), 0);
   std::vector<double> mean(static_cast<std::size_t>(h), 0.0);
   double scatter = 0.0;
   for (i64 i = 0; i < atoms; ++i) {
-    if (!(value[i] >= 0.0f)) continue;
+    if (!(value[i] >= 0.0)) continue;
     const std::size_t a = chart[i];
-    const double x = static_cast<double>(value[i]) * static_cast<double>(value[i]);
+    const double x = value[i] * value[i];
     const double delta = x - mean[a];
     ++count[a];
     mean[a] += delta / static_cast<double>(count[a]);
@@ -279,25 +280,25 @@ inline void landmarks(const Source& s, const u32* rows, i64 atoms, i64 h, i64 ca
   i64 rank = 0;
   for (i64 c : count) rank += c > 0;
   for (i64 i = 0; i < atoms; ++i) {
-    if (value[i] < 0.0f) {
-      value[i] = 0.0f;
+    if (value[i] < 0.0) {
+      value[i] = 0.0;
       continue;
     }
     const std::size_t a = chart[i];
-    const double delta = static_cast<double>(value[i]) * static_cast<double>(value[i]) - mean[a];
+    const double delta = value[i] * value[i] - mean[a];
     double weight = 1.0 / static_cast<double>(rank * count[a]);
     if (scatter > 0.0) weight += delta * delta / scatter;
-    value[i] = static_cast<float>(weight);
+    value[i] = weight;
   }
   // Inclusion odds t * weight with the wanted expected size; mid-quantiles.
   const i64 seats = capacity - h;
   double total = 0.0;
-  for (i64 i = 0; i < atoms; ++i) total += static_cast<double>(value[i]);
+  for (i64 i = 0; i < atoms; ++i) total += value[i];
   double factor = static_cast<double>(seats) / total;
   for (;;) {
     double mass = 0.0, slope = 0.0;
     for (i64 i = 0; i < atoms; ++i) {
-      const double odds = factor * static_cast<double>(value[i]);
+      const double odds = factor * value[i];
       const double inverse = 1.0 / (1.0 + odds);
       const double p = odds * inverse;
       mass += p;
@@ -309,7 +310,7 @@ inline void landmarks(const Source& s, const u32* rows, i64 atoms, i64 h, i64 ca
   double level = 0.0;
   i64 seat = 0;
   for (i64 i = 0; i < atoms && seat < seats; ++i) {
-    const double odds = factor * static_cast<double>(value[i]);
+    const double odds = factor * value[i];
     level += odds / (1.0 + odds);
     if (level >= static_cast<double>(seat) + 0.5) chosen[seat++] = i;
   }
@@ -343,6 +344,34 @@ void quadrature(const Source& s, const u32* order, const i64* offsets, i64 atoms
   // thousands of unrelated pages of the original permutation into memory.
   Source ref = pages ? pages->selected(s, starts, chosen, capacity, copy, threads)
                      : select(s, capacity, [&](i64 c) { return row(chosen[c]); }, seed);
+  // Check whether the selected landmarks span distinct diffusion scales.
+  // Single-scale inputs hit the zero-cost fast path (`clock_levels.empty()`).
+  std::vector<double> clock_levels;
+  std::vector<std::vector<u32>> clock_groups;
+  if (capacity > 2) {
+    const i64 p_lm = std::min<i64>(capacity - 1, static_cast<i64>(std::ceil(2.0 * std::log(static_cast<double>(capacity)))));
+    Ranking want_p;
+    want_p.k = p_lm;
+    want_p.measured = true;
+    std::vector<double> r_first(static_cast<std::size_t>(capacity), 0.0);
+    std::vector<double> r_outer(static_cast<std::size_t>(capacity), 0.0);
+    nearest(ref, ref, &want_p, 1, threads, [&](int, i64 i, const u32*, const double* d2, i64) {
+      r_first[static_cast<std::size_t>(i)] = std::sqrt(std::max(0.0, d2[0]));
+      r_outer[static_cast<std::size_t>(i)] = std::sqrt(std::max(0.0, d2[p_lm - 1]));
+    });
+    std::vector<double> lm_tau(static_cast<std::size_t>(capacity), 0.0);
+    if (landmark_clock(r_first.data(), r_outer.data(), capacity, lm_tau.data())) {
+      clock_levels = lm_tau;
+      std::sort(clock_levels.begin(), clock_levels.end());
+      clock_levels.erase(std::unique(clock_levels.begin(), clock_levels.end()), clock_levels.end());
+      clock_groups.resize(clock_levels.size());
+      for (i64 c = 0; c < capacity; ++c) {
+        const std::size_t g_idx = static_cast<std::size_t>(
+            std::lower_bound(clock_levels.begin(), clock_levels.end(), lm_tau[static_cast<std::size_t>(c)]) - clock_levels.begin());
+        clock_groups[g_idx].push_back(static_cast<u32>(c));
+      }
+    }
+  }
   const bool grouped = cover && ref.device && gpu_pays(static_cast<double>(atoms - capacity) * capacity * d);
   Ranking want;
   want.k = 1;
@@ -358,7 +387,43 @@ void quadrature(const Source& s, const u32* order, const i64* offsets, i64 atoms
     if (!other.empty()) {
       Source query = select(
           part, static_cast<i64>(other.size()), [&](i64 p) { return other[p] - first; }, rest);
-      if (cover && cover->ready()) cover->assign(ref, query, other.data(), cell.data(), threads, grouped);
+      if (!clock_levels.empty()) {
+        // O(1)-scratch streaming Brownian-time landmark assignment (ascending levels):
+        // Because level_0 < ... < level_{g-1}, any strict new raw minimum d2 < u_min
+        // at a higher level strictly dominates all earlier levels regardless of future u.
+        const i64 qn = static_cast<i64>(other.size());
+        const std::size_t ng = clock_levels.size();
+        std::vector<double> u_min(static_cast<std::size_t>(qn), std::numeric_limits<double>::infinity());
+        std::vector<double> best_cost(static_cast<std::size_t>(qn), std::numeric_limits<double>::infinity());
+        std::vector<u16> best_id(static_cast<std::size_t>(qn), static_cast<u16>(capacity));
+        Ranking want_d;
+        want_d.k = 1;
+        want_d.measured = true;
+        std::vector<u32> sub_r;
+        for (std::size_t g_i = 0; g_i < ng; ++g_i) {
+          const auto& grp = clock_groups[g_i];
+          const double lv = clock_levels[g_i];
+          Source rgrp = select(ref, static_cast<i64>(grp.size()), [&](i64 t) { return grp[static_cast<std::size_t>(t)]; }, sub_r);
+          nearest(rgrp, query, &want_d, 1, threads, [&](int, i64 i, const u32* id, const double* d2, i64) {
+            const double d2v = std::max(0.0, d2[0]);
+            const u16 cid = static_cast<u16>(grp[id[0]]);
+            const std::size_t ui = static_cast<std::size_t>(i);
+            if (d2v < u_min[ui]) {
+              u_min[ui] = d2v;
+              best_cost[ui] = d2v + (d2v > lv ? (d2v - lv) : 0.0);
+              best_id[ui] = cid;
+            } else {
+              const double u = u_min[ui];
+              const double cost = d2v + (u > lv ? (u - lv) : 0.0);
+              if (cost < best_cost[ui] || (cost == best_cost[ui] && cid < best_id[ui])) {
+                best_cost[ui] = cost;
+                best_id[ui] = cid;
+              }
+            }
+          });
+        }
+        for (i64 i = 0; i < qn; ++i) cell[other[static_cast<std::size_t>(i)]] = best_id[static_cast<std::size_t>(i)];
+      } else if (cover && cover->ready()) cover->assign(ref, query, other.data(), cell.data(), threads, grouped);
       else
         nearest(
             ref, query, &want, 1, threads, [&](int, i64 i, const u32* id, const double*, i64) { cell[other[i]] = static_cast<u16>(id[0]); }, grouped);

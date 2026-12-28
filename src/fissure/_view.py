@@ -400,7 +400,7 @@ class Table:
                 told = self._tell(label, None)
                 jobs = [(*job, (*others, (told, g)), False) for g, job in enumerate(self.split(label, None, None))]
                 found = self.together(self._alone, jobs)
-                near = [grain(SimpleNamespace(centre=told[1][g], error=told[2][g]), (*others, (told, g))) for g in range(len(jobs))]
+                near = [grain(SimpleNamespace(count=told[0][g], centre=told[1][g], error=told[2][g]), (*others, (told, g))) for g in range(len(jobs))]
                 return [(leaves, r) for (leaves, _), r in zip(found, near)], tested + sum(more for _, more in found)
             if len(groups) == 1:
                 return [(groups, None)], tested

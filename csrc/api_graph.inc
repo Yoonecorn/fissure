@@ -72,6 +72,73 @@ extern "C" void* fissure_connections(const Source* sites, const double* spread, 
   });
   return status ? nullptr : g.release();
 }
+
+extern "C" int fissure_clock(const u16* idx, const double* radii, i64 n, i64 stride, i64 pilot, double* tau, i64* active) {
+  return guard([&] { *active = projected_clock(idx, radii, n, stride, pilot, tau); });
+}
+
+// Certified incremental prefix reordering under nonnegative additive |tau_i - tau_j|.
+extern "C" int fissure_reorder(const Source* sites, const double* spread, i64 room, i64 pilot, u16* ids, double* radii, double* saved,
+                               const double* tau, i64 need, i64* valid, i64 initial, int threads) {
+  return guard([&] {
+    const i64 n = sites->n;
+    parallel_for(n, 128, threads, [&](i64 begin, i64 end, int) {
+      Gauge gauge(*sites, *sites);
+      using Item = std::pair<double, u16>;
+      std::vector<Item> row;
+      for (i64 i = begin; i < end; ++i) {
+        if (!initial && valid[i] >= need) continue;
+        double* square = saved ? saved + i * room : nullptr;
+        u16* index = ids + i * room;
+        const double ti = tau[i];
+        const double si = spread ? spread[i] : 0.0;
+        if (initial) {
+          if (!square) gauge.stand(i);
+          row.resize(static_cast<std::size_t>(room));
+          Item last{0.0, index[room - 1]};
+          for (i64 t = 0; t < room; ++t) {
+            const u16 j = index[t];
+            const double base = square ? square[t] : gauge(j) + (spread ? si + spread[j] : 0.0);
+            last.first = base;
+            row[static_cast<std::size_t>(t)] = {base + std::abs(ti - tau[j]), j};
+          }
+          std::sort(row.begin(), row.end());
+          valid[i] = (n == room + 1) ? room : static_cast<i64>(std::upper_bound(row.begin(), row.end(), last) - row.begin());
+        }
+        if (valid[i] < need) {
+          gauge.stand(i);
+          row.clear();
+          row.reserve(static_cast<std::size_t>(n - 1));
+          for (i64 j = 0; j < n; ++j) {
+            if (j == i) continue;
+            const double base = gauge(j) + (spread ? si + spread[j] : 0.0);
+            row.emplace_back(base + std::abs(ti - tau[j]), static_cast<u16>(j));
+          }
+          if (static_cast<i64>(row.size()) > room) std::nth_element(row.begin(), row.begin() + room, row.end());
+          std::sort(row.begin(), row.begin() + room);
+          valid[i] = room;
+        }
+        for (i64 t = 0; t < room; ++t) {
+          const double d2v = row[static_cast<std::size_t>(t)].first;
+          if (square) square[t] = d2v;
+          index[t] = row[static_cast<std::size_t>(t)].second;
+          if (t < pilot) radii[i * pilot + t] = std::sqrt(std::max(0.0, d2v));
+        }
+      }
+    });
+  });
+}
+
+extern "C" void* fissure_connections_clock(const Source* sites, const double* spread, const i64* count, const u16* idx, i64 stride, i64 columns,
+                                           const double* width, const i64* population, const double* inverse, const i64* state,
+                                           const double* saved, const double* tau, int threads) {
+  auto g = std::make_unique<Contacts>();
+  const int status = guard([&] {
+    build_contacts(*sites, spread, idx, stride, columns, Support{count, width, population, inverse, state}, *g, threads, saved, tau);
+  });
+  return status ? nullptr : g.release();
+}
+
 extern "C" void* fissure_contacts(const Source* sites, const double* spread, const i64* count, const u16* idx, i64 stride, i64 columns,
                                   const double* width, const i64* population, const double* inverse, const i64* state, int threads) {
   return fissure_connections(sites, spread, count, idx, stride, columns, width, population, inverse, state, nullptr, threads);

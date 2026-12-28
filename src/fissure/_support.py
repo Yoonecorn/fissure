@@ -8,7 +8,7 @@ import numpy as np
 from numba import njit
 from scipy import sparse
 
-from ._knn import CAPACITY, INDEX_TYPE, query_knn, voronoi
+from ._knn import CAPACITY, INDEX_TYPE, compute_knn, query_knn, voronoi
 
 
 # Only scratch-space bounds. Every pass uses every observation.
@@ -418,7 +418,7 @@ def _landmarks(x, starts, atoms, device):
     chart = np.empty(atoms, dtype=np.min_scalar_type(h - 1))
     # Only these approximate quadrature weights have single precision.
     # All rankings, coordinates, means and graph geometry use binary64.
-    radius = np.empty(atoms, np.float32)
+    radius = np.empty(atoms, np.float64)
     for slot in tiles(atoms, x.shape[1]):
         points = x[slot if starts is None else starts[slot]]
         ids, dist = query_knn(seeds, points, k=1, device=device)
@@ -428,6 +428,54 @@ def _landmarks(x, starts, atoms, device):
     _leverages(chart, radius, h)
     added = _systematic(radius, CAPACITY - h)
     return np.sort(np.concatenate((pilot, added)))
+
+
+
+
+def _landmark_clock_py(radii):
+    """Pure-Python mirror of csrc/clock.hpp::landmark_clock() using exact interval order statistics."""
+    from ._scope import _interval_weights_py, _project_interval_py
+    m, pilot = radii.shape
+    if m < 4 or pilot < 1:
+        return None
+    r_hi = radii[:, pilot - 1].astype(np.float64, copy=False)
+    order = np.argsort(r_hi, kind="stable")
+    s_hi = r_hi[order]
+    s_lo = np.sort(radii[:, 0].astype(np.float64, copy=False))
+    w, _ = _interval_weights_py(s_lo, s_hi)
+    if not np.any(w > 0.0):
+        return None
+    vals = _project_interval_py(s_hi * s_hi, w)
+    tau = np.empty(m, dtype=np.float64)
+    tau[order] = vals
+    return tau if float(tau.max()) > float(tau.min()) else None
+def _allocation(sites, device):
+    """Nearest landmarks minimizing unknown Brownian row time (O(1) scratch)."""
+    n = len(sites)
+    pilot = min(n - 1, math.ceil(2.0 * math.log(n)))
+    _, steps = compute_knn(sites, pilot, device)
+    time = _landmark_clock_py(steps)
+    if time is None:
+        return voronoi(sites, device)
+    order = np.argsort(time, kind="stable")
+    groups = np.split(order, 1 + np.flatnonzero(np.diff(time[order])))
+
+    def nearest(points):
+        lower = np.full(len(points), np.inf)
+        best = np.full(len(points), np.inf)
+        label = np.full(len(points), n, np.int32)
+        for group in groups:
+            index, distance = query_knn(sites[group], points, 1, device)
+            landmark = group[index[:, 0]]
+            square = distance[:, 0] ** 2
+            take = square < lower
+            np.minimum(lower, square, out=lower)
+            cost = square + np.maximum(0.0, lower - time[group[0]])
+            take |= (cost < best) | ((cost == best) & (landmark < label))
+            label[take], best[take] = landmark[take], cost[take]
+        return label
+
+    return nearest
 
 
 def quadrature(x, device, return_spread=False):
@@ -458,7 +506,7 @@ def quadrature(x, device, return_spread=False):
     masses = np.zeros(CAPACITY, dtype=np.int64)
     means = np.zeros((CAPACITY, d))
     spread = np.zeros(CAPACITY)
-    nearest = voronoi(sites, device)
+    nearest = _allocation(sites, device)
     for slot in tiles(atoms, d):
         if starts is None:
             points = x[slot]

@@ -1,4 +1,5 @@
 #include "blocks.hpp"
+#include "clock.hpp"
 #include "graph.hpp"
 #include "propose.hpp"
 #include "pair.hpp"
@@ -6,6 +7,7 @@
 #include "strides.hpp"
 #include "ballot.hpp"
 #include "settle.hpp"
+#include "provenance.hpp"
 
 #if defined(__GLIBC__)
 #include <cstdlib>
@@ -47,7 +49,7 @@ int guard(F&& f) {
 extern "C" int fissure_lanes() { return kLanes; }
 
 #include "api_dense.inc"
-#include "api_rows.inc"
+#include "api_rows.inc"  // exports extern "C" fissure_row_hash (TD-269) & row/landmark APIs
 #include "api_blocks.inc"
 #include "api_neighbors.inc"
 #include "api_graph.inc"

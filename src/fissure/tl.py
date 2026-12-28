@@ -9,6 +9,7 @@ from typing import Any, Optional
 import numpy as np
 
 from . import _BACKEND, Fissure
+from ._provenance import build_provenance
 
 if _BACKEND == "native":
     from ._native._device import resolve_device
@@ -68,7 +69,7 @@ def _row_sums_if_integer_counts(mat):
     if hasattr(mat, "nnz") and hasattr(mat, "tocsr"):
         if mat.nnz == 0:
             return None, False
-        data = mat.data
+        data = mat.tocsr().data if getattr(mat, "format", None) == "lil" else mat.data
         if np.issubdtype(data.dtype, np.integer):
             if int(data.min()) < 0:
                 return None, True
@@ -327,6 +328,9 @@ def fissure(
             "cluster_eta2": 0.0,
         }
 
+    prov = build_provenance(target, X, model.labels_, uns_payload["params"])
+    uns_payload["provenance"] = prov
+    uns_payload["provenance_sha256"] = prov["provenance_sha256"]
     target.uns[key_added] = uns_payload
     return target if copy else None
 

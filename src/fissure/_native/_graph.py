@@ -39,21 +39,34 @@ def contacts(sites, count, dimension, spread=None, *, shell=True):
         # of two numerical tiles. Wider neighborhoods are remeasured.
         saved = np.empty((n, room)) if n * room * 8 <= 64 * 1024**2 else None
         _native.call("fissure_ranked", sites.ref, spread, room, pilot, idx, radii, plain, dilation, saved)
+        clock_tau = np.empty(n, np.float64)
+        active = np.zeros(1, np.int64)
+        _native.serial("fissure_clock", idx, radii, n, room, pilot, clock_tau, active)
+        has_clock = bool(active[0])
+        valid = None
+        if has_clock:
+            if shell and plain is idx:
+                plain = idx.copy()
+            valid = np.empty(n, np.int64)
+            _native.call("fissure_reorder", sites.ref, spread, room, pilot, idx, radii, saved, clock_tau, pilot, valid, 1)
         width, inverse = np.empty(n), np.empty(n)
         population, state = np.empty(n, np.int64), np.empty(n, np.int64)
         _native.call("fissure_balance", idx, radii, n, room, pilot, float(dimension), width, population, inverse, state)
-        del radii
         columns = math.ceil(width.max())
         frozen = _prediction_width(float(dilation[0]), n, pilot, dimension) if shell else 0
         if max(columns, frozen) <= room:
+            if has_clock and (valid < columns).any():
+                _native.call("fissure_reorder", sites.ref, spread, room, pilot, idx, radii, saved, clock_tau, columns, valid, 0)
+            del radii
             break
+        del radii
         room = max(columns, frozen)
     if not shell:
-        return _native.Contacts(sites, spread, count, idx, columns, width, population, inverse, state, saved), 0, None, None
+        return _native.Contacts(sites, spread, count, idx, columns, width, population, inverse, state, saved, clock_tau if has_clock else None), 0, None, None
     rho, tau = np.empty(n), np.empty(n)
     _native.call("fissure_shell", sites.ref, plain, room, frozen, rho, tau)
     del plain
-    return _native.Contacts(sites, spread, count, idx, columns, width, population, inverse, state, saved), frozen, rho, tau
+    return _native.Contacts(sites, spread, count, idx, columns, width, population, inverse, state, saved, clock_tau if has_clock else None), frozen, rho, tau
 
 
 def query(reference, points, k):
@@ -61,12 +74,14 @@ def query(reference, points, k):
     idx, d2 = np.empty((len(points), k), np.int32), np.empty((len(points), k))
     if len(points):
         _native.call("fissure_nearest", reference.ref, points.ref, None, k, idx, d2)
-    return idx, np.sqrt(d2)
+    return idx, np.sqrt(np.maximum(0.0, d2))
 
 
 def shell(dist):
     """Local scale of a query from its sorted reference distances."""
     rho = dist[:, 0]
-    shell2 = np.median((dist - rho[:, None]) * (dist + rho[:, None]), axis=1)
+    nearest = rho * rho
+    excess = (dist - rho[:, None]) * (dist + rho[:, None])
+    shell2 = np.median(excess, axis=1)
     eps = np.finfo(np.float64).eps
-    return rho.copy(), np.maximum(shell2, eps * (rho**2 + eps))
+    return rho.copy(), np.maximum(shell2, eps * (nearest + eps))

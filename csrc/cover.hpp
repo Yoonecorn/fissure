@@ -32,12 +32,12 @@ class PilotChart {
 
 class PilotCover {
  public:
-  void take(const Source& s, i64 atoms, const float* distance, PilotChart& labels) {
+  void take(const Source& s, i64 atoms, const double* distance, PilotChart& labels) {
     const i64 h = s.n;
     // In this range all the coordinates use the same raw metric. Else the
     // unpartitioned search also handles subnormal units and rotated tables.
     if (!(s.unit > std::sqrt(kTiny) && s.unit < std::sqrt(std::numeric_limits<double>::max()))) return;
-    std::vector<float> radius(static_cast<std::size_t>(h));
+    std::vector<double> radius(static_cast<std::size_t>(h));
     for (i64 a = 0; a < atoms; ++a) radius[labels[a]] = std::max(radius[labels[a]], distance[a]);
     const double operations = static_cast<double>(s.d) + 4.0 + 2.0 * (1.0 + 1.0) + 1.0;
     // At most d fused accumulations, four levels of horizontal sum, two
@@ -52,7 +52,7 @@ class PilotCover {
     auto up = [](double a) { return std::nextafter(a, kInf); };
     std::vector<double> outer(static_cast<std::size_t>(h));
     for (i64 p = 0; p < h; ++p) {
-      const double observed = static_cast<double>(std::nextafter(radius[p], std::numeric_limits<float>::infinity()));
+      const double observed = up(radius[p]);
       outer[p] = up(up(observed + absolute) / std::nextafter(1.0 - gamma, 0.0));
     }
     // Group pilots which can search the same references. One group with

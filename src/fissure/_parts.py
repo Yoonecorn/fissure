@@ -44,6 +44,42 @@ def tell(parts):
     return tuple(np.array(values, dtype=float) for values in zip(*((p.count, p.centre, p.error) for p in parts)))
 
 
+def _beta_sym_tail(z: float, p: int) -> float:
+    """Exact finite symmetric two-sided Beta tail 2 * I_z(p, p) for 0 <= z <= 0.5."""
+    if z <= 0.0 or p < 1:
+        return 0.0
+    if z >= 0.5:
+        return 1.0
+    v = 1.0 - z
+    log_c = math.lgamma(2 * p) - math.lgamma(p + 1) - math.lgamma(p)
+    log_t0 = math.log(2.0) + log_c + p * math.log(z) + (p - 1) * math.log(v)
+    if log_t0 < -745.0:
+        return 0.0
+    term = math.exp(log_t0)
+    tail = term
+    ratio = z / v
+    for k in range(p, 2 * p - 1):
+        term *= ratio * (2 * p - 1 - k) / (k + 1)
+        tail += term
+        if tail >= 1.0:
+            return 1.0
+    return min(1.0, tail)
+
+
+def _common_time(limit: float, within: float, p: int, m: int) -> float:
+    """Overlap length of two diffusion clocks: discounts remote-inflated grain limits."""
+    if within >= limit or limit <= 0.0 or p < 1 or m < 1:
+        return limit
+    if within <= 0.0:
+        return within
+    ratio = math.sqrt(within / limit)
+    tail = _beta_sym_tail(ratio / (1.0 + ratio), p)
+    if tail >= 1.0:
+        return limit
+    logp = m * math.log1p(-tail)
+    return within + (limit - within) * (-math.expm1(logp))
+
+
 def meet(told, limit, links=None):
     """Join the closest two parts while they are one.
 
@@ -157,7 +193,13 @@ def grain(own, others):
         return None
     order = np.argsort(apart, kind="stable")
     below = np.cumsum(weight[order])
-    return 0.5 * float(apart[order[np.searchsorted(below, 0.5 * below[-1])]])
+    distant = 0.5 * float(apart[order[np.searchsorted(below, 0.5 * below[-1])]])
+    n_own = int(getattr(own, "count", 0))
+    if n_own <= 1:
+        return distant
+    p_clk = min(n_own - 1, math.ceil(2.0 * math.log(n_own)))
+    m_clk = n_own * (n_own - 1) // 2
+    return _common_time(distant, 0.5 * n_own * own.error, p_clk, m_clk)
 
 
 def names(families):

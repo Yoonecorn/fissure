@@ -474,13 +474,13 @@ class Upright:
 class Contacts:
     """The reversible contact measure, owned by the kernels and viewed as arrays."""
 
-    def __init__(self, sites, spread, count, idx, columns, width, population, inverse, state, saved=None):
+    def __init__(self, sites, spread, count, idx, columns, width, population, inverse, state, saved=None, tau=None):
         self.device = bool(sites._c.device)
-        make = _lib.fissure_connections
+        make = _lib.fissure_connections_clock
         make.restype = c_void_p
         n = len(sites)
         self._own(make(sites.ref, _at(spread), _at(count), _at(idx), c_int64(idx.shape[1]), c_int64(columns), _at(width),
-                       _at(population), _at(inverse), _at(state), _at(saved), c_int(threads())), n, count, state, spread)
+                       _at(population), _at(inverse), _at(state), _at(saved), _at(tau), c_int(threads())), n, count, state, spread)
 
     def _own(self, handle, n, count, state, spread):
         self._handle = handle
@@ -627,3 +627,19 @@ def settle(place, weight, label):
          np.ascontiguousarray(weight, dtype=np.float64), len(label), place.shape[1],
          np.ascontiguousarray(label, dtype=np.int64), out)
     return out
+
+
+def row_hash(x):
+    """Fast C++20 parallel 192-bit row-multiset hash (returns per-row uint64 hashes and 3-word aggregate)."""
+    arr = np.ascontiguousarray(x)
+    if arr.dtype == np.float32:
+        code = 0
+    else:
+        arr = np.ascontiguousarray(arr, dtype=np.float64)
+        code = 1
+    n, d = int(arr.shape[0]), int(arr.shape[1]) if arr.ndim == 2 else 0
+    row_h = np.empty(n, dtype=np.uint64)
+    agg = np.zeros(3, dtype=np.uint64)
+    if n > 0:
+        call("fissure_row_hash", arr, n, d, code, row_h, agg)
+    return row_h, agg

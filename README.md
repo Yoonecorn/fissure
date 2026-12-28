@@ -1,4 +1,4 @@
-# FISSURE (v0.21.0)
+# FISSURE (v0.23.0)
 
 **Zero-tuning, GPU-accelerated hierarchical clustering with calibrated null rejection.**
 
@@ -10,7 +10,7 @@ FISSURE (`fissure-cluster`) replaces resolution-parameter clustering such as Lei
 
 ![FISSURE benchmark overview](docs/fig1_benchmark_overview.png)
 
-*Figure 1: FISSURE v0.21.0 across null calibration, rare-cell recovery, hierarchy and real-atlas accuracy, against other methods at default and swept settings. Panel B counts are from v0.16.0, the last release run on that full set.*
+*Figure 1: FISSURE v0.23.0 across null calibration, rare-cell recovery, hierarchy and real-atlas accuracy, against other methods at default and swept settings. Panel B counts are from v0.16.0, the last release run on that full set.*
 
 ## Why FISSURE?
 
@@ -24,6 +24,14 @@ FISSURE (`fissure-cluster`) replaces resolution-parameter clustering such as Lei
 FISSURE builds an adaptive reversible contact graph at local empty-ball scale, proposes candidate groups by spectral sweep, and greedily merges any pair whose diffusion separation fails an analytical likelihood and unimodal-spread test against a localized background.
 
 The full mathematical derivation is in [METHOD.md](METHOD.md).
+
+### What's new in v0.23.0
+
+- **Two unified, zero-tuning geometric laws (zero new sensitive constants, zero regressions across all 26 real atlases and all 5 null classes):**
+  - **Law 1 — Interval-Order-Statistic Projected Diffusion Clock (`fit()`):** Uses the exact empirical order-statistic interval on each site's pilot neighborhood (`csrc/clock.hpp`, `csrc/rows.hpp`, `csrc/cover.hpp`, mirrored in pure Python) together with `O(1)`-scratch streaming landmark clock assignment and double-precision survey leverage. Recovers `125×` heteroscedastic mixtures (`K = 3, ARI = 1.000`, `10/10` seeds), eliminates remote-cluster `grain()` collapses (`0/10`), lifts 270 distinct heteroscedastic width mixtures from `88/270` (`v0.21.0`) to **`270/270` (`100.0%`, `+182/-0`)** and 600 harder `2–128×` mixtures from `117/600` to **`368/600` (`+252/-1`)**, and lifts `50D` `4×`/`6×` tight-vs-diffuse `fit()` ARI to **`1.000`** with exact `CUDA == CPU == Python` parity and `0/26` label diffs on Open-17 (`17/17`) + README-9 (`9/9`).
+  - **Law 2 — Stateless Within-Cluster Local-Shell Transfer & Exact Half-ULP Branch-and-Bound (`predict()` / `predict_proba()`):** Evaluates each cluster strictly on its own within-cluster local shells with zero-padding-invariant intrinsic subspace rank `rank_g` (`0.0` diff under `+200D` zero padding, stateless across `cut(k)` and disconnected components) and an exact IEEE-754 float64 half-ULP multi-subball triangle-inequality branch-and-bound (`0.0` novelty diff and `0` label flips vs brute-force all-`K`). Cures rare-cluster OOD inversion (`0.000 -> 1.000` across `15/15` seeds), heteroscedastic diffuse transfer (`0.779/0.795 -> 1.000`, `10/10` seeds, plus concentric `30D` `1.000`), and discrete/rotated-`float32` `tau2` inversion (`0.000 -> 1.000`, `p_wrong = 0.000000`), while boosting real-atlas online transfer (`MNIST 80/20` ARI `0.9254 -> 0.9347`, `MNIST` 4-split OOD AUROC `0.8985 -> 0.9399` [`+4.14 pp`], `Human lung` OOD AUROC `0.6743 -> 0.7527` [`+7.84 pp`], `Immune 33k` OOD `0.9160 -> 0.9265` [`+1.05 pp`], `Hydra` 80/20 ARI `0.6443 -> 0.6481`, and canonical 5-pair blood OOD `0.8488 -> 0.8500`).
+- **Faster paired `fit()` on CPU & L4 GPU, unconfounded 40M RAM reduction, & `< 5 ms` reactive Merkle stack provenance (`fissure.tl.fissure`):** Paired AB/BA pure-`fit()` runs faster on both 8-core CPU (Open-17 `36.46 -> 34.70 s`, median `0.396 -> 0.292 s`; README-9 `33.21 -> 32.36 s`) and L4 GPU (Open-17 `61.48 -> 61.02 s`, median `0.723 -> 0.662 s`, `-22.5 MB` host RAM; `1M × 32` null `4.40 -> 4.18 s`, rare20 `29.27 -> 28.56 s`; unconfounded hard-`8.0 GiB` `40M × 50` `52.58 -> 50.85 s` and `2.95 -> 2.73 GiB` host RAM; same-L4 paired `10M × 32` rare20 `58.50 -> 59.25 s` at `1.29 GiB` true continuous peak VRAM). Adds zero-copy `< 5 ms` reactive SHA-256 input provenance in `fissure.tl.fissure()` (`csrc/provenance.hpp`, stamping `adata.uns[key_added]["provenance"]` and `adata.uns[key_added]["provenance_sha256"]`) across dense arrays and all 8 SciPy sparse/`sparray` formats.
+- **Honest tradeoffs:** Stateless all-cluster local-shell evaluation trades higher `predict()`/`predict_proba()` wall time on large multi-cluster atlases (4-core Spot warm `predict()`: `MNIST 70k` `0.37 -> 1.68 s`, `Heart 60k` `K = 54` `0.25 -> 2.74 s`), slight transfer shifts on `PBMC 3k` 80/20 (`0.9082 -> 0.8840`), `Hydra` last-2 OOD (`0.9755 -> 0.9698`; 5-split mean rises `0.8343 -> 0.8368`), and `duo_zhengmix8eq` 80/20 5-pair OOD (`0.7850 -> 0.7803`; canonical 5-pair rises `0.8488 -> 0.8500`); see [CHANGELOG.md](CHANGELOG.md) for full receipts.
 
 ### What's new in v0.21.0
 
@@ -178,19 +186,19 @@ It also passes 0/15 shuffled PBMC 68k, 7/7 disconnected stacks, and 30/30 trache
 
 ### Real high-dimensional and single-cell atlases
 
-Datasets marked † were held out in v0.1.0 (candidates in later releases were evaluated on them before locking); baseline accuracy and timings are read programmatically from [benchmarks/final_scorecard.json](benchmarks/final_scorecard.json), and FISSURE v0.21.0 accuracy and warm-cache 8-core CPU pure-`fit()` timings below are recorded in `readme9_v0210`.
+Datasets marked † were held out in v0.1.0 (candidates in later releases were evaluated on them before locking); baseline accuracy and timings are read programmatically from [benchmarks/final_scorecard.json](benchmarks/final_scorecard.json), and FISSURE v0.23.0 accuracy and warm-cache 8-core CPU pure-`fit()` timings below are recorded in `readme9_v0230`.
 
-| Dataset (N, true K) | FISSURE v0.21.0 (8c CPU) | Leiden (res=1.0) | Leiden sweep (0.2–5.0) ARI | Louvain | PhenoGraph | HDBSCAN |
+| Dataset (N, true K) | FISSURE v0.23.0 (8c CPU) | Leiden (res=1.0) | Leiden sweep (0.2–5.0) ARI | Louvain | PhenoGraph | HDBSCAN |
 |---|---:|---:|---:|---:|---:|---:|
-| MNIST digits (70,000, 10) | K=10, ARI 0.919, NMI 0.906 (5.11s) | K=13, ARI 0.850, NMI 0.886 (10.97s) | 0.262–0.905 | ARI 0.785 | — | ARI 0.052 (83% noise) |
-| Fashion-MNIST (70,000, 10) | K=11, ARI 0.445, NMI 0.659 (6.23s) | K=23, ARI 0.387, NMI 0.604 (10.31s) | 0.142–0.467 | ARI 0.412 | — | ARI 0.026 (35% noise) |
-| Human immune (33,506, 16) | K=41, ARI 0.437, NMI 0.696, rF1 0.728 (3.29s) | K=39, ARI 0.282, NMI 0.639 (5.01s) | 0.168–0.386 | ARI 0.298 | ARI 0.318 (18.5s) | ARI 0.269 (36% noise) |
-| Human heart (60,668, 66) | K=58, ARI 0.239, NMI 0.601, rF1 0.302 (6.52s) | K=43, ARI 0.081, NMI 0.563 (8.31s) | 0.039–0.252 | ARI 0.082 | — | ARI 0.577 (28% noise) |
-| Hydra atlas (22,707, 38) | K=32, ARI 0.656, NMI 0.836, rF1 0.607 (2.67s) | K=37, ARI 0.611, NMI 0.823 (3.01s) | 0.367–0.617 | ARI 0.621 | ARI 0.611 (13.7s) | ARI 0.134 (52% noise) |
-| Human pancreas † (16,382, 14) | K=39, ARI 0.416, NMI 0.694, rF1 0.433 (2.09s) | K=31, ARI 0.296, NMI 0.665 (3.17s) | 0.158–0.411 | ARI 0.316 | ARI 0.314 (9.4s) | ARI 0.111 (43% noise) |
-| Human lung † (32,472, 17) | K=45, ARI 0.552, NMI 0.743, rF1 0.804 (3.78s) | K=41, ARI 0.427, NMI 0.734 (4.48s) | 0.224–0.484 | ARI 0.416 | ARI 0.387 (18.1s) | ARI 0.214 (40% noise) |
-| PBMC 3k † (2,638, 8) | K=8, ARI 0.938, NMI 0.919, rF1 0.929 (0.16s) | K=8, ARI 0.928, NMI 0.901, rF1 0.929 (0.36s) | 0.141–0.928 | ARI 0.914 | ARI 0.937 (3.3s) | ARI 0.000 (100% noise) |
-| Paul15 myeloid † (2,730, 19) | K=4, ARI 0.170, NMI 0.427, rF1 0.022 (0.22s) | K=10, ARI 0.365, NMI 0.577 (0.39s) | 0.169–0.365 | ARI 0.335 | ARI 0.340 (4.3s) | ARI 0.238 (24% noise) |
+| MNIST digits (70,000, 10) | K=10, ARI 0.919, NMI 0.906 (5.91s) | K=13, ARI 0.850, NMI 0.886 (10.97s) | 0.262–0.905 | ARI 0.785 | — | ARI 0.052 (83% noise) |
+| Fashion-MNIST (70,000, 10) | K=11, ARI 0.445, NMI 0.659 (6.80s) | K=23, ARI 0.387, NMI 0.604 (10.31s) | 0.142–0.467 | ARI 0.412 | — | ARI 0.026 (35% noise) |
+| Human immune (33,506, 16) | K=41, ARI 0.437, NMI 0.696, rF1 0.728 (3.52s) | K=39, ARI 0.282, NMI 0.639 (5.01s) | 0.168–0.386 | ARI 0.298 | ARI 0.318 (18.5s) | ARI 0.269 (36% noise) |
+| Human heart (60,668, 66) | K=58, ARI 0.239, NMI 0.601, rF1 0.302 (6.78s) | K=43, ARI 0.081, NMI 0.563 (8.31s) | 0.039–0.252 | ARI 0.082 | — | ARI 0.577 (28% noise) |
+| Hydra atlas (22,707, 38) | K=32, ARI 0.656, NMI 0.836, rF1 0.607 (2.76s) | K=37, ARI 0.611, NMI 0.823 (3.01s) | 0.367–0.617 | ARI 0.621 | ARI 0.611 (13.7s) | ARI 0.134 (52% noise) |
+| Human pancreas † (16,382, 14) | K=39, ARI 0.416, NMI 0.694, rF1 0.433 (2.07s) | K=31, ARI 0.296, NMI 0.665 (3.17s) | 0.158–0.411 | ARI 0.316 | ARI 0.314 (9.4s) | ARI 0.111 (43% noise) |
+| Human lung † (32,472, 17) | K=45, ARI 0.552, NMI 0.743, rF1 0.804 (4.14s) | K=41, ARI 0.427, NMI 0.734 (4.48s) | 0.224–0.484 | ARI 0.416 | ARI 0.387 (18.1s) | ARI 0.214 (40% noise) |
+| PBMC 3k † (2,638, 8) | K=8, ARI 0.938, NMI 0.919, rF1 0.929 (0.17s) | K=8, ARI 0.928, NMI 0.901, rF1 0.929 (0.36s) | 0.141–0.928 | ARI 0.914 | ARI 0.937 (3.3s) | ARI 0.000 (100% noise) |
+| Paul15 myeloid † (2,730, 19) | K=4, ARI 0.170, NMI 0.427, rF1 0.022 (0.21s) | K=10, ARI 0.365, NMI 0.577 (0.39s) | 0.169–0.365 | ARI 0.335 | ARI 0.340 (4.3s) | ARI 0.238 (24% noise) |
 
 ### Megascale (H100 / L4 GPU) and online prediction (L4 GPU, FISSURE v0.16.0)
 
@@ -204,15 +212,15 @@ Datasets marked † were held out in v0.1.0 (candidates in later releases were e
 | `predict()` on MNIST, 11,211 unseen cells | 93,713 cells/s; test ARI 0.953; OOD AUROC 0.949 | 0.120 s | — |
 | `predict()` on Hydra, 4,348 unseen cells | 48,694 cells/s; test ARI 0.578; OOD AUROC 0.964 | 0.089 s | — |
 
-## Known limitations (v0.21.0)
+## Known limitations (v0.23.0)
 
-- **Ultra-rare dense-atlas subtypes & closely related OOD pairs:** Real 0.2% blood-cell spikes reach 0.88 rare-group F1 (up from 0.27 in v0.16.1; 0.97 at 0.5%), while densely overlapping multi-lineage atlases (retina 0.31, Drosophila 0.43 — up from 0.23 and 0.38 in v0.19.2) still leave rare-subtype headroom; OOD novelty AUROC is 0.964 on Hydra and 0.949 on MNIST, and 0.849 averaged across five closely related blood-subtype pairs.
-- **GPU VRAM & host page-cache RSS:** GPU-resident caching speeds up large fits up to 2.85× at higher VRAM (0.58–2.34 GiB at 1M–10M; 11.34 GiB grouped and 20.84 GiB connected at 100M on an L4). On 32 GiB hosts, mapped page-cache RSS rises on grouped 20M/100M (3.47/16.38 GiB) and is reclaimed automatically under tighter RAM limits (verified on 40M × 50 in v0.21.0 at 2.81 GiB host VmHWM / 8.54 GiB GPU-cached VRAM inside a hard 8 GiB host cgroup; set `FISSURE_NO_MALLOPT=1` to disable library-load glibc `mallopt(4 MiB)`).
+- **Ultra-rare dense-atlas subtypes & closely related OOD pairs:** Real 0.2% blood-cell spikes reach 0.88 rare-group F1 (up from 0.27 in v0.16.1; 0.97 at 0.5%), while densely overlapping multi-lineage atlases (retina 0.31, Drosophila 0.43 — up from 0.23 and 0.38 in v0.19.2) still leave rare-subtype headroom; OOD novelty AUROC is 0.970 on Hydra (last-2; 0.837 across 5 splits), 0.940 on MNIST (4-split mean; 0.954 on 2-digit holdout), 0.753 on Human lung, 0.927 on Immune 33k, and 0.850 averaged across five closely related blood-subtype pairs.
+- **GPU VRAM & host page-cache RSS:** GPU-resident caching speeds up large fits up to 2.85× at higher VRAM (0.58–2.34 GiB at 1M–10M; 11.34 GiB grouped and 20.84 GiB connected at 100M on an L4). On 32 GiB hosts, mapped page-cache RSS rises on grouped 20M/100M (3.47/16.38 GiB) and is reclaimed automatically under tighter RAM limits (verified on 40M × 50 in v0.23.0 at 2.73 GiB host VmHWM / 8.54 GiB GPU-cached VRAM in 50.85 s inside a hard 8 GiB host cgroup; set `FISSURE_NO_MALLOPT=1` to disable library-load glibc `mallopt(4 MiB)`).
 - **Temporary spill on 100M mapped tables:** `CachedRanges` caches up to half of free GPU memory (~11 GiB on an L4); on 100M mapped tables (connected or grouped), overflow pages spill to a temporary file in `TMPDIR` (interleaved grouped tables also stage components), all unlinked on exit.
 - **Discrete, binary-count, skewed starburst, small-curve & raw FACS cohorts:** In v0.20.0, equal-cardinality (0/24 spot; 0/252 2k expanded) and unequal-cardinality (0/42) multi-column categorical products, uneven-rate independent Bernoulli tables (0/18), and scaled 15-seed gene-shuffled mouse cortex count-PCA (0/15) return zero false splits; unscaled gene-shuffled mouse cortex (dominated by one bimodal gene variance) splits in 1/15 seeds on the v0.20.0 benchmark harness (down from 6/15 in v0.16.0; an extended v0.21.0 5-class diagnostic recipe yields identical rates on v0.20.1 and v0.21.0: 9/15 unscaled, 0/15 scaled, 25/121 curves); in v0.21.0, the expanded 140-table heavy-skew stress sweep (`Gamma(0.22/0.3/0.5)`, `Weibull(0.7)`, `LogNormal(1.5)` across 15k–100k rows) drops from 7/140 to **0/140** false splits (and `skewed_50d` drops 1/18 to **0/18**); sparse `k-of-n` stays 0/36 (0/138 expanded) and small-N/D 2-hot `k-of-n` drops 14x (14/30 to 1/30). Binary CD14 stays 0/10 (0/40 across all four views), and 50D smooth trajectories at 5,000 rows stay 0/10 (1,200 rows 0/10, 600 rows 1/10, 300 rows 3/10). Heavy-skewed 50D coordinate-maximum starburst clouds (40k/200k Gamma 0.3 / Weibull 0.7) drop from 7/18 to 0/18 (40k x 32 Gamma 0.22 drops 2/3 to 0/3; 40k x 50 LogNormal 1.5 drops 2/3 to 0/3). Raw FACS-sorted Zheng PBMC/Jurkat cohorts split in 7 of 8 runs because they contain independently verified biological subpopulations (plasma, cDC1, T, NK, and memory B cells), whereas depth-preserving Poisson redraws across all five FACS cell types remain 0/24.
 - **Equidistant many-group mixtures:** On synthetic high-dimensional simplex mixtures where all K groups are strictly equidistant (K=20/40 in D=80 at 6 SD, or K=20 in D=40 at 5 SD), FISSURE can under-split to K=1 because pairwise contrasts lack a shared low-dimensional cluster geometry relative to isotropic scatter.
 - **Real-atlas tradeoffs in v0.19.0:** Full-dataset human heart ARI recovers to 0.235 (K = 54, rare F1 0.302, up from 0.276 in v0.18.0), matching its 99%-subsample median ARI (0.235, K = 52–57, 0 collapses). Across the 9 README atlases, mean ARI rises 0.523 to 0.530 while mean NMI shifts 0.725 to 0.720 (Paul15 0.510 to 0.427) and mean rare-group F1 shifts 0.558 to 0.546 (Hydra 0.728 to 0.607, Lung stays 0.804); on the 17-cohort open suite, Drosophila 57k ARI shifts 0.263 to 0.219 alongside higher Drosophila rare-group F1 (0.372 to 0.379) and higher 17-set mean ARI (0.757 to 0.766).
-- **Open sensitive constants (9):** Fresh 0.5×/2× sweeps on v0.20.0 confirm nine sensitive analytical factors (the eight carried from v0.19.2 — prior `0.25 * rank`, distance `0.25 * rank`, Fisher innovation `0.5`, strip-mass factor `3`, scale affinity `0.5 * rank`, exit-variance factor `2`, level half-distance `0.25`, and the exact 2-endpoint Dümbgen–Walther scan penalty factor `2.0` in `csrc/unimodal.hpp` — plus the intra-component `grain()` midpoint factor `0.5` in `src/fissure/_parts.py`, sibling of `level()` `0.25`; the second look's `worth()` spread factor `2.0` is flat across 0.5× and 2×).
+- **Open sensitive constants (9):** Fresh 0.5×/2× sweeps confirm nine sensitive analytical factors (unchanged in v0.23.0 — zero new sensitive constants) (the eight carried from v0.19.2 — prior `0.25 * rank`, distance `0.25 * rank`, Fisher innovation `0.5`, strip-mass factor `3`, scale affinity `0.5 * rank`, exit-variance factor `2`, level half-distance `0.25`, and the exact 2-endpoint Dümbgen–Walther scan penalty factor `2.0` in `csrc/unimodal.hpp` — plus the intra-component `grain()` midpoint factor `0.5` in `src/fissure/_parts.py`, sibling of `level()` `0.25`; the second look's `worth()` spread factor `2.0` is flat across 0.5× and 2×).
 
 <details>
 <summary>Fixed internal constants and modeling choices</summary>

@@ -1514,3 +1514,223 @@ def test_v0210_no_mallopt_env_guard(tmp_path):
         assert "MALLOPT_SPY:-3:4194304" in r_unset.stderr
         assert "MALLOPT_SPY:-3:4194304" in r_zero.stderr
         assert "MALLOPT_SPY:-3:4194304" not in r_one.stderr
+
+def test_v0230_law1_projected_clock_p1_4_p1_5_and_rotation():
+    """Mutant-proof Law-1 test: cures 125x P1-4, 4x/6x P0-2 fit, remote P1-5, and exact orthogonal rotation."""
+    from sklearn.metrics import adjusted_rand_score
+
+    # 1. P1-4 125x heteroscedastic 50D (v0.21.0 collapses to K=1 ARI=0.000; v0.23.0 hits K=3 ARI=1.000!)
+    rg = np.random.default_rng(2301)
+    D = 50
+    Xa = rg.normal(0.0, 0.2, (100, D))
+    Xb = rg.normal(0.0, 0.2, (100, D)); Xb[:, 0] += 2.0
+    Xc = rg.normal(0.0, 25.0, (2500, D)); Xc[:, 1] += 200.0
+    X = np.vstack([Xa, Xb, Xc]).astype(np.float32)
+    y = np.r_[np.zeros(100, int), np.ones(100, int), np.full(2500, 2, int)]
+    m = Fissure("cpu").fit(X)
+    assert m.n_clusters_ == 3
+    assert adjusted_rand_score(y, m.labels_) >= 0.99
+
+    # 2. P1-5 remote-cluster grain() invariance (translating C far away must not merge A and B!)
+    Xab = np.vstack([rg.normal(0.0, 0.2, (200, D)), rg.normal(0.0, 0.2, (200, D)) + np.eye(1, D, 0) * 2.0])
+    Xfar = rg.normal(0.0, 25.0, (800, D)) + np.eye(1, D, 1) * 500.0
+    m2 = Fissure("cpu").fit(np.vstack([Xab, Xfar]).astype(np.float32))
+    la = int(np.bincount(m2.labels_[:200]).argmax())
+    lb = int(np.bincount(m2.labels_[200:400]).argmax())
+    assert la != lb
+
+    # 3. Comparable 4x spread in 50D (P0-2 fit recovery)
+    Xt = rg.normal(0.0, 1.0, (700, D))
+    Xd = rg.normal(0.0, 4.0, (300, D)); Xd[:, 0] += 20.0
+    m3 = Fissure("cpu").fit(np.vstack([Xt, Xd]).astype(np.float32))
+    assert adjusted_rand_score(np.r_[np.zeros(700, int), np.ones(300, int)], m3.labels_) >= 0.98
+
+    # 4. Orthogonal rotation invariance
+    Q, _ = np.linalg.qr(rg.standard_normal((D, D)))
+    m_rot = Fissure("cpu").fit((X.astype(np.float64) @ Q).astype(np.float32))
+    assert adjusted_rand_score(m.labels_, m_rot.labels_) >= 0.99
+
+
+def test_v0230_law2_stateless_zero_pad_scale_concentric_bb_and_p0_cures():
+    """Mutant-proof Law-2 test (Native & Pure-Python):
+    - P0-1 rare OOD (AUROC=1.0), P0-2 heteroscedastic & K=4 edge-diffuse, P0-3 discrete rot+shift_f32 & jitter,
+    - TD-315 +200D zero-padding bit-exact invariance (0.0), 1e-6 / 1e+6 scale invariance,
+    - Concentric 30D tight core + diffuse shell, stateless _rho_ref/_tau2_ref across cut(k) & n_cc=2 rare OOD,
+    - Exact IEEE-754 half-ULP B&B vs brute-force all-K equivalence (0.0).
+    """
+    from sklearn.metrics import adjusted_rand_score, roc_auc_score
+    import fissure
+
+    rg = np.random.default_rng(2302)
+
+    # 1. P0-1 rare (< k_ref) OOD AUROC = 1.0 (v0.21.0 = 0.000!)
+    X1 = np.vstack([rg.normal(0.0, 1.0, (500, 30)), rg.normal(0.0, 1.0, (10, 30)) + np.eye(1, 30, 0) * 12.0]).astype(np.float32)
+    m1 = Fissure("cpu").fit(X1)
+    Qr = (rg.normal(0.0, 1.0, (60, 30)) + np.eye(1, 30, 0) * 12.0).astype(np.float32)
+    Qro = (rg.normal(0.0, 1.0, (60, 30)) + np.eye(1, 30, 0) * 12.0 + np.eye(1, 30, 1) * 12.0).astype(np.float32)
+    _, nv1 = m1.predict_proba(np.vstack([Qr, Qro]))
+    assert roc_auc_score(np.r_[np.zeros(60, int), np.ones(60, int)], nv1) >= 0.99
+
+    # 2. P0-3 discrete 15-vertex simplex: raw_f64, rot+shift_f32, and jitter in (1e-15, 1e-10, 1e-6)
+    V = np.eye(30)[:15]
+    X0 = np.repeat(V, 30, axis=0)
+    Xc1 = rg.normal(0.0, 0.25, (450, 30)); Xc1[:, 25] += 2.0
+    Qa = V.copy(); Qa[:, 25] -= 0.29
+    Q_orth, _ = np.linalg.qr(rg.standard_normal((30, 30)))
+    sh = rg.uniform(-50.0, 50.0, 30)
+    for tag, Xd, Qd in [
+        ("raw_f64", np.vstack([X0, Xc1]), Qa),
+        ("rot_f32", ((np.vstack([X0, Xc1]) @ Q_orth) + sh).astype(np.float32), ((Qa @ Q_orth) + sh).astype(np.float32)),
+        ("jit_1e-10", np.vstack([np.repeat(V + rg.normal(0.0, 1e-10, V.shape), 30, axis=0), Xc1]), Qa),
+        ("jit_1e-6", np.vstack([np.repeat(V + rg.normal(0.0, 1e-6, V.shape), 30, axis=0), Xc1]), Qa),
+    ]:
+        md = Fissure("cpu").fit(Xd)
+        c0 = int(np.bincount(md.labels_[:450]).argmax()); c1 = int(np.bincount(md.labels_[450:]).argmax())
+        pd, _ = md.predict_proba(Qd)
+        assert float(np.mean(pd.argmax(1) == c0)) == 1.0, f"{tag} acc < 1"
+        assert float(np.max(pd[:, c1])) < 1e-3, f"{tag} p_wrong={np.max(pd[:, c1])}"
+
+    # 3. TD-315 +200D zero-padding bit-exact invariance + 1e-6 / 1e+6 uniform scaling invariance!
+    Xz = np.vstack([rg.normal(0.0, 1.0, (200, 20)), rg.normal(0.0, 3.0, (200, 20)) + np.eye(1, 20, 0) * 20.0])
+    Qz = np.vstack([rg.normal(0.0, 1.0, (60, 20)), rg.normal(0.0, 3.0, (60, 20)) + np.eye(1, 20, 0) * 20.0])
+    mz = Fissure("cpu").fit(Xz)
+    pz, nz = mz.predict_proba(Qz)
+    mz_pad = Fissure("cpu").fit(np.hstack([Xz, np.zeros((len(Xz), 200))]))
+    pz_pad, nz_pad = mz_pad.predict_proba(np.hstack([Qz, np.zeros((len(Qz), 200))]))
+    if not np.array_equal(mz.labels_, mz_pad.labels_):
+        pz_pad = pz_pad[:, ::-1]
+    assert np.max(np.abs(pz - pz_pad)) == 0.0
+    assert np.max(np.abs(nz - nz_pad)) == 0.0
+    for sc in (1e-6, 1e6):
+        ms = Fissure("cpu").fit(Xz * sc)
+        ps, ns = ms.predict_proba(Qz * sc)
+        if not np.array_equal(mz.labels_, ms.labels_):
+            ps = ps[:, ::-1]
+        assert np.max(np.abs(pz - ps)) <= 1e-6
+        assert np.max(np.abs(nz - ns)) <= 1e-10
+
+    # 4. Concentric 30D tight core + diffuse spherical shell + K=4 50D edge-diffuse
+    Xc = rg.normal(0.0, 0.5, (350, 30))
+    u = rg.normal(0.0, 1.0, (350, 30)); u /= np.linalg.norm(u, axis=1, keepdims=True)
+    Xs = u * 18.0 + rg.normal(0.0, 1.2, (350, 30))
+    mc = Fissure("cpu").fit(np.vstack([Xc, Xs]).astype(np.float32))
+    cc = int(np.bincount(mc.labels_[:350]).argmax()); cs = int(np.bincount(mc.labels_[350:]).argmax())
+    us = rg.normal(0.0, 1.0, (80, 30)); us /= np.linalg.norm(us, axis=1, keepdims=True)
+    pc, _ = mc.predict_proba(np.vstack([rg.normal(0.0, 0.5, (80, 30)), us * 18.0 + rg.normal(0.0, 1.2, (80, 30))]).astype(np.float32))
+    assert float(np.mean(np.r_[pc[:80].argmax(1) == cc, pc[80:].argmax(1) == cs])) >= 0.99
+
+    # 5. Stateless _rho_ref/_tau2_ref across cut(k) & n_cc=2 rare OOD + IEEE-754 half-ULP B&B == exact all-K!
+    X4 = np.vstack([rg.normal(0.0, 1.0, (180, 25)) + np.eye(1, 25, k) * 9.0 for k in range(4)]).astype(np.float32)
+    Q4 = np.vstack([rg.normal(0.0, 1.0, (40, 25)) + np.eye(1, 25, k) * 9.0 for k in range(4)]).astype(np.float32)
+    m4 = Fissure("cpu").fit(X4)
+    rho0 = m4._rho_ref.copy(); tau0 = m4._tau2_ref.copy()
+    _ = m4.predict_proba(Q4); _ = m4.predict(Q4, n_clusters=2)
+    assert np.array_equal(rho0, m4._rho_ref) and np.array_equal(tau0, m4._tau2_ref)
+    q4_in = Q4.astype(np.float64) if fissure._BACKEND == "native" else m4._transform(Q4.astype(np.float64))
+    pb, nb = m4._vote(q4_in, exact_all=False)
+    pe, ne = m4._vote(q4_in, exact_all=True)
+    assert float(np.max(np.abs(pb - pe))) == 0.0
+    assert float(np.max(np.abs(nb - ne))) == 0.0
+
+    Xcc = np.vstack([rg.normal(0, 1, (350, 20)), rg.normal(0, 1, (10, 20)) + np.eye(1, 20, 0) * 12.0, rg.normal(0, 1, (250, 20)) + np.eye(1, 20, 1) * 500.0]).astype(np.float32)
+    mcc = Fissure("cpu").fit(Xcc)
+    _, ncc = mcc.predict_proba(np.vstack([rg.normal(0, 1, (50, 20)) + np.eye(1, 20, 0) * 12.0, rg.normal(0, 1, (50, 20)) + np.eye(1, 20, 0) * 12.0 + np.eye(1, 20, 2) * 12.0]).astype(np.float32))
+    assert roc_auc_score(np.r_[np.zeros(50, int), np.ones(50, int)], ncc) >= 0.99
+
+
+def test_v0230_td302_four_axis_adversarial_battery():
+    """Standing TD-302 4-axis mixed-regime CI guard (Native & Pure-Python)."""
+    from sklearn.metrics import adjusted_rand_score, roc_auc_score
+
+    rg = np.random.default_rng(3021)
+    # (a) Lopsided 95/5 10x tight+diffuse in 50D
+    Xt = rg.normal(0.0, 1.0, (950, 50)); Xd = rg.normal(0.0, 10.0, (50, 50)); Xd[:, 0] += 32.0
+    m = Fissure("cpu").fit(np.vstack([Xt, Xd]).astype(np.float32))
+    assert adjusted_rand_score(np.r_[np.zeros(950, int), np.ones(50, int)], m.labels_) >= 0.99
+    ct = int(np.bincount(m.labels_[:950]).argmax()); cd = int(np.bincount(m.labels_[950:]).argmax())
+    Qt = rg.normal(0.0, 1.0, (50, 50)); Qd = rg.normal(0.0, 10.0, (50, 50)); Qd[:, 0] += 80.0
+    Qo = rg.normal(0.0, 1.0, (50, 50)); Qo[:, 1] += 15.0
+    p, nov = m.predict_proba(np.vstack([Qt, Qd, Qo]).astype(np.float32))
+    assert float(np.mean(np.r_[p[:50].argmax(1) == ct, p[50:100].argmax(1) == cd])) >= 0.99
+    assert float(roc_auc_score(np.r_[np.zeros(100, int), np.ones(50, int)], nov)) >= 0.99
+
+    # (b) Extreme 98/2 rarity + remote 500-sigma cluster
+    Xa = rg.normal(0.0, 1.0, (980, 50)); Xb = rg.normal(0.0, 1.0, (20, 50)); Xb[:, 0] += 10.0
+    Xc = rg.normal(0.0, 1.0, (100, 50)); Xc[:, 1] += 500.0
+    mb = Fissure("cpu").fit(np.vstack([Xa, Xb, Xc]).astype(np.float32))
+    assert int(np.bincount(mb.labels_[:980]).argmax()) != int(np.bincount(mb.labels_[980:1000]).argmax())
+
+    # (c) Single-row +1,000 sigma corrupt spike beside 3 clusters AND Gaussian null
+    X3 = np.vstack([rg.normal(0, 1, (200, 20)), rg.normal(0, 1, (200, 20)) + np.eye(1, 20, 0) * 10.0, rg.normal(0, 1, (200, 20)) + np.eye(1, 20, 1) * 10.0])
+    spike = np.zeros((1, 20)); spike[0, 2] = 1000.0
+    m3 = Fissure("cpu").fit(np.vstack([X3, spike]).astype(np.float32))
+    assert adjusted_rand_score(np.r_[np.zeros(200, int), np.ones(200, int), np.full(200, 2, int)], m3.labels_[:-1]) >= 0.99
+    assert Fissure("cpu").fit(np.vstack([rg.normal(0, 1, (600, 20)), spike]).astype(np.float32)).n_clusters_ == 1
+
+    # (d) Exact 50% duplicate rows
+    Ad = rg.normal(0, 1, (120, 20)); Bd = rg.normal(0, 1, (120, 20)); Bd[:, 0] += 8.0
+    md = Fissure("cpu").fit(np.vstack([Ad, Ad, Bd, Bd]).astype(np.float32))
+    assert adjusted_rand_score(np.r_[np.zeros(240, int), np.ones(240, int)], md.labels_) >= 0.99
+
+
+def test_v0230_native_small_cluster_no_uninit_and_exact_parity(monkeypatch):
+    """Regression test for self-excluding native query(sub, sub, k_int) on m_g == 2 & m_g < k_ref + exact Native==Python parity."""
+    import os
+    from fissure._core import Fissure as PyFissure
+
+    rg = np.random.default_rng(12345)
+    X_big = rg.normal(0.0, 1.0, (120, 20))
+    X_m10 = rg.normal(0.0, 1.0, (10, 20)) + np.eye(1, 20, 0) * 18.0
+    X_m2 = rg.normal(0.0, 1.0, (2, 20)) + np.eye(1, 20, 1) * 18.0
+    X_m1 = rg.normal(0.0, 1.0, (1, 20)) + np.eye(1, 20, 2) * 18.0
+    X = np.vstack([X_big, X_m10, X_m2, X_m1]).astype(np.float64)
+    lbl = np.r_[np.zeros(120, np.int64), np.ones(10, np.int64), np.full(2, 2, np.int64), np.array([3], np.int64)]
+    Q = np.vstack([
+        rg.normal(0.0, 1.0, (20, 20)),
+        rg.normal(0.0, 1.0, (10, 20)) + np.eye(1, 20, 0) * 18.0,
+        rg.normal(0.0, 1.0, (10, 20)) + np.eye(1, 20, 1) * 18.0,
+        rg.normal(0.0, 1.0, (10, 20)) + np.eye(1, 20, 2) * 18.0,
+    ]).astype(np.float64)
+
+    # Poison np.empty float64 allocations with NaN to catch any uninitialized tail column read!
+    real_empty = np.empty
+    def nan_empty(shape, dtype=float, *args, **kwargs):
+        arr = real_empty(shape, dtype=dtype, *args, **kwargs)
+        if np.issubdtype(arr.dtype, np.floating):
+            arr.fill(np.nan)
+        return arr
+
+    m_nat = Fissure("cpu").fit(X)
+    with monkeypatch.context() as mp:
+        mp.setattr(np, "empty", nan_empty)
+        p_nat, n_nat = m_nat._vote(Q if getattr(m_nat, "_sites", None) is not None else m_nat._transform(Q), labels_ref=lbl, n_classes=4)
+    assert np.all(np.isfinite(p_nat)), "NaN/Inf in probabilities under NaN-poisoned np.empty"
+    assert np.all(np.isfinite(n_nat)), "NaN/Inf in novelty under NaN-poisoned np.empty"
+
+    # Exact Native == Pure-Python parity on the exact same small-cluster & singleton partition!
+    m_py = PyFissure("cpu").fit(X)
+    p_py, n_py = m_py._vote(m_py._transform(Q), labels_ref=lbl, n_classes=4)
+    assert float(np.max(np.abs(p_nat.astype(np.float64) - p_py.astype(np.float64)))) <= 1e-6
+    assert float(np.max(np.abs(n_nat - n_py))) <= 1e-12
+
+
+def test_v0230_part_cache_bounded_and_pickle_lean():
+    """Verify _part_cache stays bounded across repeated cut(k) calls and pickle strips _part_cache cleanly."""
+    import pickle
+
+    rg = np.random.default_rng(77)
+    X = np.vstack([rg.normal(0.0, 1.0, (120, 16)) + np.eye(1, 16, k) * 9.0 for k in range(4)]).astype(np.float32)
+    Q = np.vstack([rg.normal(0.0, 1.0, (25, 16)) + np.eye(1, 16, k) * 9.0 for k in range(4)]).astype(np.float32)
+    m = Fissure("cpu").fit(X)
+    b0 = pickle.dumps(m)
+    p0, n0 = m.predict_proba(Q)
+    for k in (2, 3, 5, 6, 7):
+        _ = m.predict(Q, n_clusters=k)
+    assert len(m.__dict__.get("_part_cache", {})) <= 2
+    b1 = pickle.dumps(m)
+    assert len(b1) == len(b0), f"pickle grew after predict: {len(b0)} -> {len(b1)}"
+    m2 = pickle.loads(b1)
+    assert "_part_cache" not in m2.__dict__
+    p2, n2 = m2.predict_proba(Q)
+    assert float(np.max(np.abs(p0 - p2))) == 0.0
+    assert float(np.max(np.abs(n0 - n2))) == 0.0

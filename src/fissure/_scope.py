@@ -150,23 +150,37 @@ def contacts(sites, device, dimension, shell_width, spread=None):
     # so query distances (measured without within-site spread) match frozen radii.
     if spread is None:
         idx, dist = compute_knn(sites, capacity, device, spread=None)
-        width, population, inverse, state = _balance(idx[:, :pilot], dist[:, :pilot], dimension)
-        graph_width = math.ceil(width.max())
         prediction = math.ceil(shell_width(dist, pilot, dimension)[0])
-        needed = max(prediction, graph_width)
-        if needed > capacity:
-            idx, dist = compute_knn(sites, needed, device, spread=None)
-        frozen = dist[:, :prediction].copy()
-    else:
-        (idx, dist), (_, raw_dist) = compute_knn_dual(sites, capacity, device, spread=spread)
+        raw_dist = dist
+        if prediction > capacity:
+            _, raw_dist = compute_knn(sites, prediction, device, spread=None)
+        frozen = raw_dist[:, :prediction].copy()
+        clock_tau = _projected_clock_py(idx, dist, pilot)
+        if clock_tau is not None:
+            idx, dist = _knn_with_clock_py(sites, capacity, None, clock_tau)
         width, population, inverse, state = _balance(idx[:, :pilot], dist[:, :pilot], dimension)
         graph_width = math.ceil(width.max())
         if graph_width > capacity:
-            idx, dist = compute_knn(sites, graph_width, device, spread=spread)
+            if clock_tau is not None:
+                idx, dist = _knn_with_clock_py(sites, graph_width, None, clock_tau)
+            else:
+                idx, dist = compute_knn(sites, graph_width, device, spread=None)
+    else:
+        (idx, dist), (_, raw_dist) = compute_knn_dual(sites, capacity, device, spread=spread)
         prediction = math.ceil(shell_width(raw_dist, pilot, dimension)[0])
         if prediction > capacity:
             _, raw_dist = compute_knn(sites, prediction, device, spread=None)
         frozen = raw_dist[:, :prediction].copy()
+        clock_tau = _projected_clock_py(idx, dist, pilot)
+        if clock_tau is not None:
+            idx, dist = _knn_with_clock_py(sites, capacity, spread, clock_tau)
+        width, population, inverse, state = _balance(idx[:, :pilot], dist[:, :pilot], dimension)
+        graph_width = math.ceil(width.max())
+        if graph_width > capacity:
+            if clock_tau is not None:
+                idx, dist = _knn_with_clock_py(sites, graph_width, spread, clock_tau)
+            else:
+                idx, dist = compute_knn(sites, graph_width, device, spread=spread)
     return (np.ascontiguousarray(idx[:, :graph_width]), dist[:, :graph_width],
             width, population, inverse, state, frozen)
 
@@ -278,3 +292,127 @@ def resolution_shell(sites, count, indptr, indices, d2_vals, radius2, tol, width
         direct = (p * f[rows]) @ (radius2[rows] ** 2)
         caps[rows] = np.sqrt(direct + max(0.0, float(unseen @ change2_mean) + 2.0 * cross))
     return caps
+
+
+def _log_span_py(small, large):
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        span = np.log1p((large - small) / small)
+        span = np.where(np.isposinf(span), np.log(large) - np.log(small), span)
+    return np.where(small == large, 0.0, span)
+
+
+def _interval_weights_py(lower, upper):
+    n = len(upper)
+    weights = np.zeros(max(0, n - 1), dtype=np.float64)
+    if n < 4:
+        return weights, 1.0
+    gaps = np.flatnonzero(upper[:-1] < lower[1:]) + 1
+    if not len(gaps):
+        return weights, 1.0
+    span = _log_span_py(upper[gaps - 1], lower[gaps])
+    pending = [(0, n, 1.0)]
+    unresolved = 1.0
+    while pending:
+        a, b, parent = pending.pop()
+        first, last = np.searchsorted(gaps, (a + 2, b - 1))
+        if first >= last:
+            continue
+        j = gaps[first:last]
+        length = span[first:last]
+        left = _log_span_py(lower[a], upper[j - 1])
+        right = _log_span_py(lower[j], upper[b - 1])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            lo = np.where(left == 0.0, np.where(length > 0.0, np.inf, 0.0), np.where(np.isinf(left), 0.0, (j - a - 1) * np.log1p(length / left)))
+            hi = np.where(right == 0.0, np.where(length > 0.0, np.inf, 0.0), np.where(np.isinf(right), 0.0, (b - j - 1) * np.log1p(length / right)))
+        evidence = np.minimum(lo, hi)
+        at = int(np.argmax(evidence))
+        best = float(evidence[at])
+        if best <= 0.0:
+            continue
+        tail = math.exp(-best)
+        log_cdf = math.log1p(-tail) if tail <= 0.5 else math.log(-math.expm1(-best))
+        log_chance = (b - a - 3) * log_cdf
+        if a == 0 and b == n:
+            unresolved = -math.expm1(log_chance)
+        chance = parent * math.exp(log_chance)
+        if chance > 0.0:
+            cut = int(j[at])
+            weights[cut - 1] = chance
+            pending.extend(((a, cut, chance), (cut, b, chance)))
+    return weights, unresolved
+
+
+def _project_interval_py(s2, weights):
+    m = len(s2)
+    vals = np.zeros(m, dtype=np.float64)
+    levels = sorted(set([1.0] + [float(w) for w in weights if w > 0.0]))
+    prev = 0.0
+    for u in levels:
+        du = u - prev
+        if du > 0.0:
+            bnds = np.r_[0, np.flatnonzero(weights >= u) + 1]
+            cnts = np.diff(np.r_[bnds, m])
+            vals += du * np.repeat(np.add.reduceat(s2, bnds) / cnts, cnts)
+        prev = u
+    return vals
+
+
+def _projected_clock_py(idx, radii, pilot):
+    """Pure-Python mirror of csrc/clock.hpp::projected_clock() using exact interval order statistics."""
+    n = len(idx)
+    tau = np.zeros(n, dtype=np.float64)
+    if n < 4 or pilot < 1:
+        return None
+    parent = list(range(n))
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for i in range(n):
+        for j in idx[i, :pilot]:
+            a, b = find(i), find(int(j))
+            if a != b:
+                parent[b] = a
+    comps = {}
+    for i in range(n):
+        comps.setdefault(find(i), []).append(i)
+    active = False
+    for members in comps.values():
+        m = len(members)
+        if m < 4:
+            continue
+        mem = np.asarray(members, dtype=np.int64)
+        r_hi = radii[mem, pilot - 1].astype(np.float64, copy=False)
+        order = np.argsort(r_hi, kind="stable")
+        s_hi = r_hi[order]
+        s_lo = np.sort(radii[mem, 0].astype(np.float64, copy=False))
+        w, _ = _interval_weights_py(s_lo, s_hi)
+        if not np.any(w > 0.0):
+            continue
+        vals = _project_interval_py(s_hi * s_hi, w)
+        shifted = vals - vals[0]
+        tau[mem[order]] = shifted
+        if np.any(shifted != 0.0):
+            active = True
+    return tau if active else None
+def _knn_with_clock_py(sites, k, spread, tau):
+    """Exact pairwise d2 + spread + |tau_i - tau_j| top-k ranking (Pure-Python mirror)."""
+    x = np.asarray(sites, dtype=np.float64)
+    n = len(x)
+    idx = np.empty((n, k), dtype=np.int64)
+    dist = np.empty((n, k), dtype=np.float64)
+    norms = np.einsum("ij,ij->i", x, x)
+    sp = None if spread is None else np.asarray(spread, dtype=np.float64)
+    for i in range(n):
+        d2 = norms + norms[i] - 2.0 * (x @ x[i])
+        np.maximum(d2, 0.0, out=d2)
+        if sp is not None:
+            d2 = d2 + sp[i] + sp
+        d2 = d2 + np.abs(tau[i] - tau)
+        d2[i] = np.inf
+        part = np.argpartition(d2, k)[:k]
+        ord_p = part[np.lexsort((part, d2[part]))]
+        idx[i] = ord_p
+        dist[i] = np.sqrt(d2[ord_p])
+    return idx, dist
