@@ -611,16 +611,19 @@ def plate1(S, B, T, path):
             ("Tuft", X["tuft_f1"]), ("Neuroendocrine", X["neuroendocrine_f1"]), ("Ionocytes", X["ionocyte_f1"]),
             ("Five single-cell datasets", None),
             *((lab, rare[k]) for k, lab in SPIKED + DENSE)]
-    was = {lab: earlier[k] for k, lab in SPIKED + DENSE if fix(earlier[k], 2) != fix(rare[k], 2)}      # only where it moved
+    wide, top = 0.92, 1.03                                 # inches across and the last score of the axes below
+    # An open circle shows the earlier release where it can be seen: a move of under 1 point stays under the new dot.
+    seen = lambda a, b: abs(a - b) / top * wide * 72 >= 1
+    was = {lab: earlier[k] for k, lab in SPIKED + DENSE if seen(earlier[k], rare[k])}
     f1 = [v for _, v in rows if v is not None]
     P.title(2.72, y0, "D", claim(all((v > 0.75) != (v < 0.5) for v in f1) and sorted(rare) == sorted(k for k, _ in SPIKED + DENSE),
                                  f"Rare groups recovered in {sum(v > 0.75 for v in f1)} of {len(f1)} tests"),
             "Recovered: F1 score above 0.75" + (f".  Open circle: v{before[:-2]}" if was else ""))
     mean, mean_was = (float(np.mean(list(r.values()))) for r in (rare, earlier))
     rows.append(("Mean of the five", mean))
-    if fix(mean, 3) != fix(mean_was, 3):
+    if seen(mean_was, mean):
         was[rows[-1][0]] = mean_was
-    ax = P.ax(4.0, y0 + 0.3, 0.92, tall)
+    ax = P.ax(4.0, y0 + 0.3, wide, tall)
     rows_axis(ax, len(rows), [r[0] if r[1] is not None else "" for r in rows])
     ax.get_yticklabels()[-1].set_fontweight("bold")
     ax.plot([-1.232, 1.36], [len(rows) - 1.5] * 2, transform=ax.get_yaxis_transform(), color="#2A2A2A", lw=0.5, clip_on=False)
@@ -637,7 +640,7 @@ def plate1(S, B, T, path):
         ax.plot(v, i, "o", ms=4.8, mfc=c, mec="white", mew=0.5, clip_on=False, zorder=4)
         ax.annotate(fix(v, 3 if last else 2), (1, i), xycoords=("axes fraction", "data"), xytext=(6, 0), textcoords="offset points",
                     fontsize=6.8, va="center_baseline", color=c, fontweight="bold" if last else "normal", annotation_clip=False)
-    ax.set_xlim(0, 1.03); ax.set_xticks([0, 0.5, 1], ["0", "0.5", "1"]); ax.set_xlabel("F1 score (1 = perfect)", labelpad=2)
+    ax.set_xlim(0, top); ax.set_xticks([0, 0.5, 1], ["0", "0.5", "1"]); ax.set_xlabel("F1 score (1 = perfect)", labelpad=2)
     dense = [lab for _, lab in DENSE]
     P.text(2.866, y0 + 0.3 + tall + 0.44, claim(len(dense) == 3 and all((v < 0.5) == (lab in dense) for lab, v in rows if v is not None),
                                                "Red: below 0.5, all three inside dense atlases"), color=SOFT)
@@ -682,7 +685,7 @@ def plate1(S, B, T, path):
     marks = {"louvain": ("o", GREY, 3.6), "phenograph": ("s", GREY, 3.4), "hdbscan_15": ("D", "white", 3.4)}
     for c, (met, lab) in enumerate((("ari", "Adjusted Rand index\n(clustering accuracy, 1 = perfect)"),
                                     ("nmi", "Normalized mutual information\n(shared with the labels, 1 = perfect)"),
-                                    ("rare_f1", "F1 score of rare types\n(under 1% of cells, 1 = perfect)"))):
+                                    ("rare_f1", "F1 score of rare types\n(5 cells to 1% of cells, 1 = perfect)"))):
         ax = P.ax(1.47 + c * 2.03, y1 + 0.13, 1.88, 2.06)
         ax.axhspan(blind[0] - 0.5, blind[-1] + 0.45, color=BAND, lw=0, zorder=0)
         for i, (_, m) in enumerate(data):

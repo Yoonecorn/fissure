@@ -1312,3 +1312,205 @@ def test_v0201_lazy_settled_skips_nonworthy_and_matches_eager_bit_exact():
     finally:
         _view.Group.__init__ = orig_init
     assert m_lazy.n_clusters_ == 4 and np.array_equal(m_lazy.labels_, m_eager.labels_)
+
+
+def test_v0210_starburst_hub_u1d_and_rare_preservation():
+    """U1d hub check cures multi-spoke central-core starbursts (deg_uni >= 2) while keeping rare endpoints and Native==PurePy parity."""
+    from fissure._native import _native as N
+
+    # 1. Surviving starburst core: Gamma(0.3) 15k x 50 s0 returned K=50 on v0.20.1, collapses to K=1 with U1d!
+    X_star = np.random.default_rng(0).gamma(0.3, size=(15_000, 50)).astype(np.float32)
+    m_star = Fissure("cpu").fit(X_star)
+    assert m_star.n_clusters_ == 1, f"Expected K=1 on Gamma(0.3) 15kx50 s0 starburst, got {m_star.n_clusters_}"
+
+    # 2. Direct Native vs Pure-Python parity & 1 vs 4 thread determinism on synthetic central-core starburst (shift-invariant!)
+    rng = np.random.default_rng(2101)
+    X_syn = rng.gamma(0.25, size=(1200, 12)).astype(np.float64) + 1e5
+    m_nat_4 = Fissure("cpu").fit(X_syn)
+    assert m_nat_4.n_clusters_ == 1
+    old_t = os.environ.get("FISSURE_NUM_THREADS")
+    try:
+        os.environ["FISSURE_NUM_THREADS"] = "1"
+        m_nat_1 = Fissure("cpu").fit(X_syn)
+    finally:
+        if old_t is None: os.environ.pop("FISSURE_NUM_THREADS", None)
+        else: os.environ["FISSURE_NUM_THREADS"] = old_t
+    assert np.array_equal(m_nat_4.labels_, m_nat_1.labels_)
+
+    old_b = os.environ.get("FISSURE_BACKEND")
+    try:
+        os.environ["FISSURE_BACKEND"] = "python"
+        m_py = Fissure("cpu").fit(X_syn)
+    finally:
+        if old_b is None: os.environ.pop("FISSURE_BACKEND", None)
+        else: os.environ["FISSURE_BACKEND"] = old_b
+    assert m_py.n_clusters_ == m_nat_4.n_clusters_ == 1
+
+    # 3. Adversarial 1-edge rare endpoint preservation (20,000 + 200 at 5 SD in 50D must remain K=2!)
+    rng2 = np.random.default_rng(500)
+    X_rare = rng2.standard_normal((20_200, 50)).astype(np.float32)
+    X_rare[20_000:, 0] += 5.0
+    m_rare = Fissure("cpu").fit(X_rare)
+    assert m_rare.n_clusters_ == 2, f"Rare 100:1 5-SD endpoint collapsed: K={m_rare.n_clusters_}"
+
+
+def test_v0210_centered_hub_continuity_native_and_python():
+    """U1d central-hub rule closes seamlessly across ||mu_hub - mu_all|| <= 1e-12 vs > 1e-12 (Native == Pure-Python)."""
+    from fissure._native import _native as N
+    from fissure._stats import _unimodal_sweep_py
+
+    # 7-block starburst: dense central core (block 0, size 500) + 6 symmetric monotone outward exponential spokes (size 80 each)
+    # whose combined mean is 0. Shifting block 0 by (980/480)*eps sets ||mu_core - mu_all|| == eps exactly.
+    # For eps = 5e-13 (0 < eps <= 1e-12), unfixed code left ray_d2 = eps^2 > rms2 = 0.0 and broke i_core!
+    rng = np.random.default_rng(2110)
+    core0 = rng.normal(0.0, 0.4, (500, 4))
+    core0 -= core0.mean(axis=0, keepdims=True)
+    spokes = []
+    for k_s in range(6):
+        ang = k_s * (np.pi / 3.0)
+        r = rng.exponential(2.5, 80)
+        sp = rng.normal(0.0, 0.25, (80, 4))
+        sp[:, 0] = r * np.cos(ang)
+        sp[:, 1] = r * np.sin(ang)
+        spokes.append(sp)
+    sp_all = np.vstack(spokes)
+    sp_all -= sp_all.mean(axis=0, keepdims=True)
+    base_X = np.vstack([core0, sp_all]).astype(np.float64)
+    n_tot = len(base_X)
+    blk = np.array([0] * 500 + [b for b in range(1, 7) for _ in range(80)], dtype=np.int32)
+    owner = np.arange(n_tot, dtype=np.uint32)
+    group = [np.flatnonzero(blk == b) for b in range(7)]
+    forest = [(0, b) for b in range(1, 7)]
+    pa = np.zeros(6, dtype=np.int32)
+    pb = np.arange(1, 7, dtype=np.int32)
+
+    nat_merged, py_merged = [], []
+    for eps in (0.0, 1e-15, 5e-13, 5e-12, 1e-7):
+        X_e = base_X.copy()
+        X_e[:500, 2] += (980.0 / 480.0) * eps
+        src = N.Source(X_e)
+        margins = np.empty(6, dtype=np.float64)
+        N.call("fissure_unimodal_pairs", src.ref, None, 0, owner, 4, blk, 7, pa, pb, 6, margins)
+        nat_flags = tuple(bool(m >= 0.0) for m in margins)
+        nat_merged.append(nat_flags)
+
+        class _Wrap:
+            shape = X_e.shape
+            def __len__(self): return n_tot
+            def _normalized(self, sl): return X_e[sl]
+
+        py_found = {(i, j) for i, j, _ in _unimodal_sweep_py(_Wrap(), owner, blk, group, forest)}
+        py_flags = tuple((0, b) in py_found for b in range(1, 7))
+        py_merged.append(py_flags)
+        assert nat_flags == py_flags, f"Native vs Pure-Python mismatch at eps={eps}: {nat_flags} vs {py_flags}"
+        assert sum(nat_flags) >= 3, f"Centered-hub boundary drop at eps={eps}: margins={margins}"
+
+    assert len(set(nat_merged)) == 1 and len(set(py_merged)) == 1
+
+
+def test_v0210_enclosing_grain_scope_skip_parity_and_invariance(monkeypatch):
+    """B2 enclosing-grain pruning actually skips _whole() calls, preserves Native==PurePy parity, outlier independence, and invariances."""
+    from sklearn.metrics import adjusted_rand_score
+    from fissure import _view
+
+    rng = np.random.default_rng(2102)
+    # 3 well-separated macro-families (each pure Gaussian sub-table whose raw pieces lie far below the enclosing sibling grain!)
+    a = rng.standard_normal((200, 16))
+    b = rng.standard_normal((200, 16)); b[:, 0] += 7.0
+    c = rng.standard_normal((200, 16)); c[:, 1] += 7.0
+    X_prune = np.vstack([a, b, c]).astype(np.float64)
+
+    # Spy on _view.Table._whole to prove B2 actually skips _whole() calls on the 3 child Gaussian tables (fails on v0.20.1 BASE!)
+    orig_whole = _view.Table._whole
+    whole_calls = [0]
+    def _spy_whole(self, *args, **kwargs):
+        whole_calls[0] += 1
+        return orig_whole(self, *args, **kwargs)
+
+    monkeypatch.setattr(_view.Table, "_whole", _spy_whole)
+    m_prune = Fissure("cpu").fit(X_prune)
+    assert m_prune.n_clusters_ == 3
+    assert whole_calls[0] == 0, f"Expected B2 enclosing-grain pruning to skip all 3 child _whole() calls, got {whole_calls[0]}"
+    monkeypatch.setattr(_view.Table, "_whole", orig_whole)
+
+    # Multi-scale hierarchy parity + Carbon +2 jittered disconnected-outlier direct-sum independence + 4 geometric invariances
+    a1 = rng.standard_normal((160, 16))
+    a2 = rng.standard_normal((160, 16)); a2[:, 0] += 4.5
+    b2 = rng.standard_normal((160, 16)); b2[:, 1] += 25.0
+    c2 = rng.standard_normal((160, 16)); c2[:, 2] += 25.0
+    X = np.vstack([a1, a2, b2, c2]).astype(np.float64)
+    m_nat = Fissure("cpu").fit(X)
+    assert m_nat.n_clusters_ >= 3
+
+    old_b = os.environ.get("FISSURE_BACKEND")
+    try:
+        os.environ["FISSURE_BACKEND"] = "python"
+        m_py = Fissure("cpu").fit(X)
+    finally:
+        if old_b is None: os.environ.pop("FISSURE_BACKEND", None)
+        else: os.environ["FISSURE_BACKEND"] = old_b
+    assert adjusted_rand_score(m_nat.labels_, m_py.labels_) == 1.0
+
+    out2 = rng.standard_normal((2, 16)) + 500.0
+    assert adjusted_rand_score(m_nat.labels_, Fissure("cpu").fit(np.vstack([X, out2])).labels_[:len(X)]) == 1.0
+
+    rp = rng.permutation(len(X))
+    assert adjusted_rand_score(m_nat.labels_[rp], Fissure("cpu").fit(X[rp]).labels_) == 1.0
+    cp = rng.permutation(X.shape[1])
+    assert adjusted_rand_score(m_nat.labels_, Fissure("cpu").fit(X[:, cp]).labels_) == 1.0
+    Q, _ = np.linalg.qr(rng.standard_normal((16, 16)))
+    assert adjusted_rand_score(m_nat.labels_, Fissure("cpu").fit(X @ Q).labels_) == 1.0
+    assert adjusted_rand_score(m_nat.labels_, Fissure("cpu").fit(X * 7.3 - 41.2).labels_) == 1.0
+
+
+def test_v0210_no_mallopt_env_guard(tmp_path):
+    """FISSURE_NO_MALLOPT=1 skips library-load glibc mallopt(4 MiB) (verified via LD_PRELOAD spy on Linux) with bit-identical labels."""
+    from pathlib import Path
+    import shutil, subprocess, sys
+
+    code = (
+        "import numpy as np; from fissure import Fissure; "
+        "X = np.vstack([np.random.default_rng(7).standard_normal((120, 10)), "
+        "np.random.default_rng(8).standard_normal((120, 10)) + 8.0]).astype(np.float32); "
+        "m = Fissure('cpu').fit(X); print(m.n_clusters_, ','.join(map(str, m.labels_[:10])))"
+    )
+    import fissure
+    pkg_root = str(Path(fissure.__file__).resolve().parents[1])
+    old_pp = os.environ.get("PYTHONPATH", "")
+    pp = pkg_root + (os.pathsep + old_pp if old_pp else "")
+    env_base = dict(os.environ, PYTHONPATH=pp, FISSURE_BACKEND="native", CUDA_VISIBLE_DEVICES="")
+    env_base.pop("FISSURE_NO_MALLOPT", None)
+    p0 = subprocess.run([sys.executable, "-c", code], env=env_base, capture_output=True, text=True)
+    assert p0.returncode == 0, f"unset subprocess failed (rc={p0.returncode}):\n{p0.stderr}"
+    p1 = subprocess.run([sys.executable, "-c", code], env=dict(env_base, FISSURE_NO_MALLOPT="1"),
+                        capture_output=True, text=True)
+    assert p1.returncode == 0, f"FISSURE_NO_MALLOPT=1 subprocess failed (rc={p1.returncode}):\n{p1.stderr}"
+    assert p0.stdout.strip() == p1.stdout.strip()
+    assert p0.stdout.strip().startswith("2 ")
+
+    # On Linux glibc with a C compiler available (and when not already under ASan LD_PRELOAD), verify mallopt() is actually skipped!
+    cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    if sys.platform.startswith("linux") and cc and "asan" not in os.environ.get("LD_PRELOAD", "").lower():
+        spy_c = tmp_path / "mallopt_spy.c"
+        spy_so = tmp_path / "mallopt_spy.so"
+        spy_c.write_text("\n".join([
+            "#define _GNU_SOURCE",
+            "#include <dlfcn.h>",
+            "#include <stdio.h>",
+            "int mallopt(int param, int value) {",
+            "  int (*real_m)(int, int) = (int (*)(int, int))dlsym(RTLD_NEXT, \"mallopt\");",
+            "  fprintf(stderr, \"MALLOPT_SPY:%d:%d\\n\", param, value);",
+            "  return real_m ? real_m(param, value) : 1;",
+            "}",
+        ]) + "\n")
+        subprocess.run([cc, "-shared", "-fPIC", str(spy_c), "-o", str(spy_so), "-ldl"], check=True)
+        imp = "import fissure"
+        r_unset = subprocess.run([sys.executable, "-c", imp], env=dict(env_base, LD_PRELOAD=str(spy_so)),
+                                 capture_output=True, text=True, check=True)
+        r_zero = subprocess.run([sys.executable, "-c", imp], env=dict(env_base, LD_PRELOAD=str(spy_so), FISSURE_NO_MALLOPT="0"),
+                                capture_output=True, text=True, check=True)
+        r_one = subprocess.run([sys.executable, "-c", imp], env=dict(env_base, LD_PRELOAD=str(spy_so), FISSURE_NO_MALLOPT="1"),
+                               capture_output=True, text=True, check=True)
+        assert "MALLOPT_SPY:-3:4194304" in r_unset.stderr
+        assert "MALLOPT_SPY:-3:4194304" in r_zero.stderr
+        assert "MALLOPT_SPY:-3:4194304" not in r_one.stderr

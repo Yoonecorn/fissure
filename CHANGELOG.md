@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.21.0] - 2026-12-27
+
+### Added
+- **Zero-constant central-hub unimodality (`csrc/unimodal.hpp`, mirrored in pure-Python `src/fissure/_stats.py`):** When velocity-clock exits stall on heavy-skewed starburst clouds after a central bulk core forms, a larger block containing the global mean inside its own shift-invariant RMS radius (`||mu_A - mu_all||^2 <= RMS_A^2`) and incident to at least two unimodal spokes in the stalled forest (`deg_uni[A] >= 2`) only requires the outward spoke to pass Grenander ray and ball unimodality checks. Drops the full 140-table `SKEW140` heavy-skew sweep from `7/140` to **`0/140`**, drops `skewed_50d` from `1/18` to **`0/18`**, lifts Open-17 rare-cell F1 to a new all-time high **`0.5991`** (`Drosophila 57k` `0.4209 -> 0.4267`, `0.2%` FACS exact `0.8763`), and lifts README-9 mean ARI (`0.5297 -> 0.5302`, `Human heart` `0.2344 -> 0.2385`, `rF1` exact `0.3018` under the `>=5`-cell rule) and NMI (`0.7200 -> 0.7201`), with mean rare-F1 holding steady (`0.5463 -> 0.5463`).
+- **Enclosing-grain raw-piece pruning (`src/fissure/_view.py`):** Prunes second-look half-split and view graph construction inside `Table.leaves()` whenever all raw pieces of a single full-dimensional group already collapse into one block under `meet()` at the enclosing family's `grain()` scale (preserving exact direct-sum independence across disconnected components where `others = ()`; `0/17` Open-17 and `0/9` README-9 real-atlas changes, trading 1/15 seeds `0.8778 -> 0.8652` on a synthetic 50D 5-rare 0.5% Gaussian stress test). Cuts Open-17 median pure-`fit()` latency **`1.58x`** on L4 GPU (`1.094 -> 0.693 s`; total `67.42 -> 63.90 s`, host `VmHWM` `855.4 -> 832.5 MB`) and **`1.44x`** on 8-core CPU (`0.500 -> 0.347 s`; host `VmHWM` `0.566 -> 0.548 GB`), and cuts README-9 8-core CPU pure-`fit()` wall **`1.15x`** (`34.59 -> 30.18 s`, median `3.98 -> 3.26 s` — faster than Leiden 1.0 on all 9 showcase atlases).
+- **`FISSURE_NO_MALLOPT` environment opt-out (`csrc/fissure_native.cpp`) & `Group.parts()` defensive guard (`src/fissure/_view.py`):** Allows callers embedding `libfissure.so` in custom allocator processes to opt out of library-load glibc `mallopt(M_MMAP_THRESHOLD, 4 MiB)` via `FISSURE_NO_MALLOPT=1`, and adds an explicit `self.pieces.max() == 0 or axes.shape[1] == 0` guard in `Group.parts()`.
+- **Permanent regression tests (`tests/test_native.py`):** Added `test_v0210_starburst_hub_u1d_and_rare_preservation`, `test_v0210_centered_hub_continuity_native_and_python`, `test_v0210_enclosing_grain_scope_skip_parity_and_invariance`, and `test_v0210_no_mallopt_env_guard`.
+
+### Honest tradeoffs
+- Finer `Drosophila 57k` rare-subtype splitting (`K = 230 -> 243`, `+0.58 pp` rare-F1) shifts Open-17 mean composite `-0.03 pp` (`0.7932 -> 0.7929`), mean ARI `-0.08 pp` (`0.7685 -> 0.7677`), and mean `|log K|` `+0.003` (`0.3317 -> 0.3349`).
+- Enclosing-grain raw-piece pruning is an approximate pruning (not a strict identity): while `0/17` Open-17 and `0/9` README-9 real atlases change, a synthetic 50D 5-rare 0.5% Gaussian mixture drops 1/15 seeds (`0.8778 -> 0.8652`) when raw pieces collapse before view projection.
+- Paired warm-cache total CPU Open-17 wall ticks `+0.92%` (`35.25 -> 35.58 s`), wide null CPU wall ticks `+6.3%` (`61.52 -> 65.43 s`), paired L4 `1M x 32` rare20 ticks `+2.6%` (`30.52 -> 31.33 s`), and paired hard-8 GiB `40M x 50` L4 ticks `+5.4%` (`47.89 -> 50.48 s`, host `VmHWM` `2.807 -> 2.808 GiB`, VRAM flat at `8.542 GiB`).
+
 ## [0.20.1] - 2026-12-27
 
 ### Changed (Zero Statistical Math Changes — 100% Bit-Exact SHA-256 Parity with v0.20.0)

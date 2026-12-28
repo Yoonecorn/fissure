@@ -321,7 +321,7 @@ class Group:
         if self.pieces.max() == 0:
             return None
         count, axes, mix = self.span
-        if axes.shape[1] == self.place.shape[1]:
+        if self.pieces.max() == 0 or axes.shape[1] == 0 or axes.shape[1] == self.place.shape[1]:
             return None
         around = mean, mass, _ = self.around(self.place)
         own = np.einsum("ij,ij->i", self.place, self.place - mean)
@@ -380,7 +380,14 @@ class Table:
             groups, tested = self._first()
             first = name(groups, len(self.count))
             self.pieces = np.unique(self.pieces, return_inverse=True)[1]
-            label = self._whole() if len(groups) == 1 else None
+            skip_whole = False
+            if len(groups) == 1 and self.pieces.max() > 0:
+                near0 = grain(groups[0], others)
+                if near0 is not None:
+                    k_p = int(self.pieces.max()) + 1
+                    if len(set(meet(self._tell(self.pieces, None), [near0] * k_p, None)[0])) == 1:
+                        skip_whole = True
+            label = self._whole() if (len(groups) == 1 and not skip_whole) else None
             if label is not None:
                 k, n = int(label.max()) + 1, len(groups)
                 table = np.bincount(label.astype(np.int64) * n + first, weights=self.count, minlength=k * n).reshape(k, n)

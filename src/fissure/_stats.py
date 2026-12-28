@@ -1150,22 +1150,46 @@ def _unimodal_sweep_py(x, owner, z, group, forest):
         needed.add(b_to_idx[i])
         needed.add(b_to_idx[j])
     ray_bump = {}
+    ray_d2 = {}
+    rms2 = {}
     for idx_b in needed:
         if cnt[idx_b] <= 0:
             ray_bump[idx_b] = 1.0
+            ray_d2[idx_b] = 0.0
+            rms2[idx_b] = 0.0
             continue
         ub = mu[idx_b] - mu_all
-        nrm = float(np.linalg.norm(ub))
+        n2 = float(np.dot(ub, ub))
+        nrm = math.sqrt(n2)
         if not (nrm > 1e-12):
+            ray_d2[idx_b] = 0.0
             ray_bump[idx_b] = -1.0
+            rms2[idx_b] = 0.0
             continue
-        ray_bump[idx_b] = _grenander_lcm_bump_1d(x_norm @ (ub / nrm), mark=(row_blk == idx_b))
+        ray_d2[idx_b] = n2
+        mb = (row_blk == idx_b)
+        diff = x_norm[mb] - mu[idx_b]
+        rms2[idx_b] = float(np.einsum("ij,ij->", diff, diff)) / float(cnt[idx_b])
+        ray_bump[idx_b] = _grenander_lcm_bump_1d(x_norm @ (ub / nrm), mark=mb)
+    deg_uni = np.zeros(nb, dtype=np.int64)
+    for i, j in forest:
+        bi, bj = b_to_idx[i], b_to_idx[j]
+        if cnt[bi] <= 0 or cnt[bj] <= 0:
+            continue
+        if ray_bump.get(bj, 1.0) <= 0.0:
+            deg_uni[bi] += 1
+        if ray_bump.get(bi, 1.0) <= 0.0:
+            deg_uni[bj] += 1
     found = []
     for i, j in forest:
         bi, bj = b_to_idx[i], b_to_idx[j]
         if cnt[bi] <= 0 or cnt[bj] <= 0:
             continue
-        if ray_bump.get(bi, 1.0) > 0.0 or ray_bump.get(bj, 1.0) > 0.0:
+        i_core = (cnt[bi] > cnt[bj]) and (ray_d2.get(bi, 0.0) <= rms2.get(bi, 0.0)) and (deg_uni[bi] >= 2)
+        j_core = (cnt[bj] > cnt[bi]) and (ray_d2.get(bj, 0.0) <= rms2.get(bj, 0.0)) and (deg_uni[bj] >= 2)
+        if (not i_core) and ray_bump.get(bi, 1.0) > 0.0:
+            continue
+        if (not j_core) and ray_bump.get(bj, 1.0) > 0.0:
             continue
         delta = mu[bi] - mu[bj]
         nrm = float(np.linalg.norm(delta))
@@ -1182,10 +1206,17 @@ def _unimodal_sweep_py(x, owner, z, group, forest):
         in_ball = m_ij | (d2 <= r2_ij)
         t_ball = x_norm[in_ball] @ u
         rb_ball = row_blk[in_ball]
-        pen_pos = _grenander_lcm_bump_1d(t_ball, mark=(rb_ball == bi))
-        if pen_pos > 0.0:
-            continue
-        mx = max(pen_pos, _grenander_lcm_bump_1d(-t_ball, mark=(rb_ball == bj)))
+        mx = -math.inf
+        if not i_core:
+            pen_pos = _grenander_lcm_bump_1d(t_ball, mark=(rb_ball == bi))
+            if pen_pos > 0.0:
+                continue
+            mx = max(mx, pen_pos)
+        if not j_core:
+            pen_neg = _grenander_lcm_bump_1d(-t_ball, mark=(rb_ball == bj))
+            if pen_neg > 0.0:
+                continue
+            mx = max(mx, pen_neg)
         if mx <= 0.0:
             found.append((i, j, -mx if math.isfinite(mx) else 0.0))
     return found

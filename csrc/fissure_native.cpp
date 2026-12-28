@@ -8,10 +8,16 @@
 #include "settle.hpp"
 
 #if defined(__GLIBC__)
+#include <cstdlib>
 #include <malloc.h>
 namespace {
 struct _FissureMallocTune {
-  _FissureMallocTune() { mallopt(M_MMAP_THRESHOLD, 4 * 1024 * 1024); }
+  _FissureMallocTune() {
+    const char* no_m = std::getenv("FISSURE_NO_MALLOPT");
+    if (!(no_m && no_m[0] && !(no_m[0] == '0' && no_m[1] == '\0'))) {
+      mallopt(M_MMAP_THRESHOLD, 4 * 1024 * 1024);
+    }
+  }
 } _fissure_malloc_tune;
 }  // namespace
 #endif

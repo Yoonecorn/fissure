@@ -553,11 +553,15 @@ inline void unimodal_pairs(
     if (needed[static_cast<std::size_t>(b)] && cnt[static_cast<std::size_t>(b)] > 0) ray_blocks.push_back(b);
   }
 
-  // Pass 2: ray bump per needed block (in-memory for n <= mem_cap, bounded <= 65,536-row sub-tiled ExternalProjSort otherwise!).
+  // Pass 2: ray bump and exact shift-invariant within-block RMS^2 per needed block
+  // (in-memory for n <= mem_cap, bounded <= 65,536-row sub-tiled ExternalProjSort otherwise).
   std::vector<double> ray_bump(nb, 1.0);
+  std::vector<double> ray_d2(nb, 0.0);
+  std::vector<double> rms2(nb, 0.0);
   std::vector<ProjMark> pm_buf;
   if (n <= mem_cap) pm_buf.resize(static_cast<std::size_t>(n));
   std::vector<double> u_vec(sd);
+  constexpr i64 kRmsBand = 1024;
 
   for (i32 b : ray_blocks) {
     const double* mb = mu.data() + static_cast<std::size_t>(b) * sd;
@@ -569,28 +573,52 @@ inline void unimodal_pairs(
     }
     const double nrm = std::sqrt(n2);
     if (!(nrm > 1e-12)) {
+      ray_d2[static_cast<std::size_t>(b)] = 0.0;
       ray_bump[static_cast<std::size_t>(b)] = -1.0;
       continue;
     }
+    ray_d2[static_cast<std::size_t>(b)] = n2;
     const double inv_nrm = 1.0 / nrm;
     for (i64 h = 0; h < d; ++h) u_vec[static_cast<std::size_t>(h)] *= inv_nrm;
 
+    double sum_dev2 = 0.0;
     if (n <= mem_cap) {
       visit_windows(s, store, retire_mapped, [&](const Source& win, i64 first) {
-        parallel_for(win.n, chunk, threads, [&](i64 a, i64 e, int) {
+        const i64 n_bands = (win.n + kRmsBand - 1) / kRmsBand;
+        std::vector<double> band_d2(static_cast<std::size_t>(n_bands), 0.0);
+        parallel_for(n_bands, 1, threads, [&](i64 b0, i64 b1, int) {
           std::vector<double> row(sd);
-          for (i64 i = a; i < e; ++i) {
-            load_normalized(win, i, row.data());
-            double dot = 0.0;
-            for (i64 h = 0; h < d; ++h) dot += row[static_cast<std::size_t>(h)] * u_vec[static_cast<std::size_t>(h)];
-            pm_buf[static_cast<std::size_t>(first + i)] = {dot, static_cast<u8>(blk_of_site[owner_at(first + i)] == b ? 1 : 0)};
+          for (i64 bi_band = b0; bi_band < b1; ++bi_band) {
+            const i64 r0 = bi_band * kRmsBand;
+            const i64 r1 = std::min(win.n, r0 + kRmsBand);
+            double acc = 0.0;
+            for (i64 i = r0; i < r1; ++i) {
+              load_normalized(win, i, row.data());
+              const bool is_b = (blk_of_site[owner_at(first + i)] == b);
+              double dot = 0.0;
+              if (is_b) {
+                for (i64 h = 0; h < d; ++h) {
+                  const double rv = row[static_cast<std::size_t>(h)];
+                  dot += rv * u_vec[static_cast<std::size_t>(h)];
+                  const double diff = rv - mb[static_cast<std::size_t>(h)];
+                  acc += diff * diff;
+                }
+              } else {
+                for (i64 h = 0; h < d; ++h) dot += row[static_cast<std::size_t>(h)] * u_vec[static_cast<std::size_t>(h)];
+              }
+              pm_buf[static_cast<std::size_t>(first + i)] = {dot, static_cast<u8>(is_b ? 1 : 0)};
+            }
+            band_d2[static_cast<std::size_t>(bi_band)] = acc;
           }
         });
+        for (i64 bi_band = 0; bi_band < n_bands; ++bi_band) sum_dev2 += band_d2[static_cast<std::size_t>(bi_band)];
       });
+      rms2[static_cast<std::size_t>(b)] = sum_dev2 / static_cast<double>(cnt[static_cast<std::size_t>(b)]);
       ray_bump[static_cast<std::size_t>(b)] = grenander_lcm_bump_marked(pm_buf.data(), n, 1);
     } else {
       ExternalProjSort ext(mem_cap);
       std::vector<double> tile_dots(static_cast<std::size_t>(kExtTile));
+      std::vector<double> tile_dev2(static_cast<std::size_t>(kExtTile));
       visit_windows(s, store, retire_mapped, [&](const Source& win, i64 first) {
         for (i64 t0 = 0; t0 < win.n; t0 += kExtTile) {
           const i64 tn = std::min(kExtTile, win.n - t0);
@@ -598,20 +626,45 @@ inline void unimodal_pairs(
             std::vector<double> row(sd);
             for (i64 r = a; r < e; ++r) {
               load_normalized(win, t0 + r, row.data());
+              const bool is_b = (blk_of_site[owner_at(first + t0 + r)] == b);
               double dot = 0.0;
-              for (i64 h = 0; h < d; ++h) dot += row[static_cast<std::size_t>(h)] * u_vec[static_cast<std::size_t>(h)];
+              double d2v = 0.0;
+              if (is_b) {
+                for (i64 h = 0; h < d; ++h) {
+                  const double rv = row[static_cast<std::size_t>(h)];
+                  dot += rv * u_vec[static_cast<std::size_t>(h)];
+                  const double diff = rv - mb[static_cast<std::size_t>(h)];
+                  d2v += diff * diff;
+                }
+              } else {
+                for (i64 h = 0; h < d; ++h) dot += row[static_cast<std::size_t>(h)] * u_vec[static_cast<std::size_t>(h)];
+              }
               tile_dots[static_cast<std::size_t>(r)] = dot;
+              tile_dev2[static_cast<std::size_t>(r)] = d2v;
             }
           });
           for (i64 r = 0; r < tn; ++r) {
-            ext.push(tile_dots[static_cast<std::size_t>(r)],
-                     static_cast<u8>(blk_of_site[owner_at(first + t0 + r)] == b ? 1 : 0));
+            const bool is_b = (blk_of_site[owner_at(first + t0 + r)] == b);
+            if (is_b) sum_dev2 += tile_dev2[static_cast<std::size_t>(r)];
+            ext.push(tile_dots[static_cast<std::size_t>(r)], static_cast<u8>(is_b ? 1 : 0));
           }
         }
       });
+      rms2[static_cast<std::size_t>(b)] = sum_dev2 / static_cast<double>(cnt[static_cast<std::size_t>(b)]);
       ext.finish();
       ray_bump[static_cast<std::size_t>(b)] = ext.grenander_bump(1.0, 1);
     }
+  }
+
+  // Count incident unimodal spokes per block in the stalled forest.
+  std::vector<i64> deg_uni(nb, 0);
+  for (i64 p = 0; p < n_pairs; ++p) {
+    const i32 bi = pair_a[p];
+    const i32 bj = pair_b[p];
+    if (bi < 0 || bi >= n_blocks || bj < 0 || bj >= n_blocks) continue;
+    if (cnt[static_cast<std::size_t>(bi)] <= 0 || cnt[static_cast<std::size_t>(bj)] <= 0) continue;
+    if (ray_bump[static_cast<std::size_t>(bj)] <= 0.0) deg_uni[static_cast<std::size_t>(bi)] += 1;
+    if (ray_bump[static_cast<std::size_t>(bi)] <= 0.0) deg_uni[static_cast<std::size_t>(bj)] += 1;
   }
 
   // Pass 3: exact D-dimensional ball-restricted pairwise Grenander LCM bump (O(1) RAM early skip on m_other!).
@@ -621,7 +674,14 @@ inline void unimodal_pairs(
     const i32 bj = pair_b[p];
     if (bi < 0 || bi >= n_blocks || bj < 0 || bj >= n_blocks) continue;
     if (cnt[static_cast<std::size_t>(bi)] <= 0 || cnt[static_cast<std::size_t>(bj)] <= 0) continue;
-    if (ray_bump[static_cast<std::size_t>(bi)] > 0.0 || ray_bump[static_cast<std::size_t>(bj)] > 0.0) continue;
+    const bool i_core = (cnt[static_cast<std::size_t>(bi)] > cnt[static_cast<std::size_t>(bj)]) &&
+                        (ray_d2[static_cast<std::size_t>(bi)] <= rms2[static_cast<std::size_t>(bi)]) &&
+                        (deg_uni[static_cast<std::size_t>(bi)] >= 2);
+    const bool j_core = (cnt[static_cast<std::size_t>(bj)] > cnt[static_cast<std::size_t>(bi)]) &&
+                        (ray_d2[static_cast<std::size_t>(bj)] <= rms2[static_cast<std::size_t>(bj)]) &&
+                        (deg_uni[static_cast<std::size_t>(bj)] >= 2);
+    if (!i_core && ray_bump[static_cast<std::size_t>(bi)] > 0.0) continue;
+    if (!j_core && ray_bump[static_cast<std::size_t>(bj)] > 0.0) continue;
 
     const double* mi = mu.data() + static_cast<std::size_t>(bi) * sd;
     const double* mj = mu.data() + static_cast<std::size_t>(bj) * sd;
@@ -719,12 +779,24 @@ inline void unimodal_pairs(
         }
       });
       if (m_ball < 4 || m_other < need_other) continue;
-      const double pen_pos = grenander_lcm_bump_marked(pm_buf.data(), m_ball, 1);
-      if (pen_pos > 0.0) continue;
-      std::reverse(pm_buf.begin(), pm_buf.begin() + m_ball);
-      for (i64 i = 0; i < m_ball; ++i) pm_buf[static_cast<std::size_t>(i)].t = -pm_buf[static_cast<std::size_t>(i)].t;
-      const double pen_neg = grenander_lcm_sorted(pm_buf.data(), m_ball, 2);
-      const double mx = std::max(pen_pos, pen_neg);
+      double mx = -std::numeric_limits<double>::infinity();
+      if (!i_core) {
+        const double pen_pos = grenander_lcm_bump_marked(pm_buf.data(), m_ball, 1);
+        if (pen_pos > 0.0) continue;
+        mx = std::max(mx, pen_pos);
+        if (!j_core) {
+          std::reverse(pm_buf.begin(), pm_buf.begin() + m_ball);
+          for (i64 i = 0; i < m_ball; ++i) pm_buf[static_cast<std::size_t>(i)].t = -pm_buf[static_cast<std::size_t>(i)].t;
+          const double pen_neg = grenander_lcm_sorted(pm_buf.data(), m_ball, 2);
+          if (pen_neg > 0.0) continue;
+          mx = std::max(mx, pen_neg);
+        }
+      } else {
+        for (i64 i = 0; i < m_ball; ++i) pm_buf[static_cast<std::size_t>(i)].t = -pm_buf[static_cast<std::size_t>(i)].t;
+        const double pen_neg = grenander_lcm_bump_marked(pm_buf.data(), m_ball, 2);
+        if (pen_neg > 0.0) continue;
+        mx = std::max(mx, pen_neg);
+      }
       if (mx <= 0.0) out_margin[p] = std::isfinite(mx) ? -mx : 0.0;
     } else {
       i64 m_other = 0;
@@ -788,10 +860,17 @@ inline void unimodal_pairs(
         }
       });
       ext.finish();
-      const double pen_pos = ext.grenander_bump(1.0, 1);
-      if (pen_pos > 0.0) continue;
-      const double pen_neg = ext.grenander_bump(-1.0, 2);
-      const double mx = std::max(pen_pos, pen_neg);
+      double mx = -std::numeric_limits<double>::infinity();
+      if (!i_core) {
+        const double pen_pos = ext.grenander_bump(1.0, 1);
+        if (pen_pos > 0.0) continue;
+        mx = std::max(mx, pen_pos);
+      }
+      if (!j_core) {
+        const double pen_neg = ext.grenander_bump(-1.0, 2);
+        if (pen_neg > 0.0) continue;
+        mx = std::max(mx, pen_neg);
+      }
       if (mx <= 0.0) out_margin[p] = std::isfinite(mx) ? -mx : 0.0;
     }
   }

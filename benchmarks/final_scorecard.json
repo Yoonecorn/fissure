@@ -35,7 +35,7 @@
           "nmi": 0.7427,
           "noise_frac": 0.0,
           "rare_f1": 0.8043,
-          "time_s": 4.73,
+          "time_s": 3.78,
           "macro_f1": 0.6903,
           "k": 45
         },
@@ -126,7 +126,7 @@
           "nmi": 0.6941,
           "noise_frac": 0.0,
           "rare_f1": 0.4325,
-          "time_s": 2.54,
+          "time_s": 2.09,
           "macro_f1": 0.5974,
           "k": 39
         },
@@ -217,7 +217,7 @@
           "nmi": 0.427,
           "noise_frac": 0.0,
           "rare_f1": 0.0216,
-          "time_s": 0.26,
+          "time_s": 0.22,
           "macro_f1": 0.2804,
           "k": 4
         },
@@ -308,7 +308,7 @@
           "nmi": 0.9191,
           "noise_frac": 0.0,
           "rare_f1": 0.9286,
-          "time_s": 0.23,
+          "time_s": 0.16,
           "macro_f1": 0.9546,
           "k": 8
         },
@@ -389,7 +389,7 @@
       "true_K": 8
     }
   },
-  "date": "2026-12-26",
+  "date": "2026-12-27",
   "dev_fissure_cpu": {
     "fmnist_70k": {
       "ari": 0.4452,
@@ -397,19 +397,19 @@
       "k_pred": 11,
       "nmi": 0.6591,
       "noise_frac": 0.0,
-      "time_s": 6.83,
+      "time_s": 6.23,
       "macro_f1": 0.6102,
       "k": 11
     },
     "heart_60k": {
-      "ari": 0.2344,
+      "ari": 0.2385,
       "gpu_cpu_ari": 1.0,
       "k_pred": 58,
-      "nmi": 0.5996,
+      "nmi": 0.6006,
       "noise_frac": 0.0,
       "rare_f1": 0.3018,
-      "time_s": 6.94,
-      "macro_f1": 0.3132,
+      "time_s": 6.52,
+      "macro_f1": 0.3133,
       "k": 58
     },
     "hierarchical_tree_30k": {
@@ -424,14 +424,14 @@
       "time_s": 1.16
     },
     "hydra_22k": {
-      "ari": 0.6557,
+      "ari": 0.656,
       "gpu_cpu_ari": 1.0,
       "k_pred": 32,
-      "nmi": 0.836,
+      "nmi": 0.8361,
       "noise_frac": 0.0,
-      "rare_f1": 0.607,
-      "time_s": 2.52,
-      "macro_f1": 0.6876,
+      "rare_f1": 0.6073,
+      "time_s": 2.67,
+      "macro_f1": 0.6878,
       "k": 32
     },
     "immune_33k": {
@@ -441,7 +441,7 @@
       "nmi": 0.6964,
       "noise_frac": 0.0,
       "rare_f1": 0.7281,
-      "time_s": 3.92,
+      "time_s": 3.29,
       "macro_f1": 0.6006,
       "k": 41
     },
@@ -451,7 +451,7 @@
       "k_pred": 10,
       "nmi": 0.9059,
       "noise_frac": 0.0,
-      "time_s": 5.29,
+      "time_s": 5.11,
       "macro_f1": 0.9621,
       "k": 10
     },
@@ -651,10 +651,9 @@
       "ionocyte_f1": 0.7619,
       "k_pred": 11,
       "neuroendocrine_f1": 0.8434,
-      "nmi": 0.7485,
+      "nmi": 0.6822,
       "tuft_f1": 0.8811,
       "not_rerun_on_this_version": [
-        "nmi",
         "ionocyte_30refits_found",
         "ionocyte_30refits_min_med"
       ]
@@ -895,18 +894,18 @@
       "min_k": 8
     }
   },
-  "version": "0.20.0",
+  "version": "0.21.0",
   "accuracy_measured_on": {
-    "dev_fissure_cpu": "0.20.0",
+    "dev_fissure_cpu": "0.21.0",
     "dev_fissure_gpu": "0.19.2 or earlier",
-    "blind_holdout.fissure_cpu": "0.20.0",
+    "blind_holdout.fissure_cpu": "0.21.0",
     "blind_holdout.fissure_gpu": "0.19.2 or earlier",
-    "hierarchy_consistency": "0.20.0",
-    "megascale.atlas_1M_20cls_rare": "0.20.0",
-    "megascale.atlas_10M_20cls_rare": "0.20.0",
-    "megascale_gpu.null_1M_32d": "0.20.0",
-    "external_validation.trachea_gse103354": "0.20.0",
-    "note": "Accuracy and cluster counts only. Times and memory of the simulated inputs in these blocks were measured on 0.16.0."
+    "hierarchy_consistency": "0.21.0",
+    "megascale.atlas_1M_20cls_rare": "0.21.0",
+    "megascale.atlas_10M_20cls_rare": "0.21.0",
+    "megascale_gpu.null_1M_32d": "0.21.0",
+    "external_validation.trachea_gse103354": "0.21.0",
+    "note": "Accuracy and cluster counts only. CPU times of the nine labelled datasets are from the same 0.21.0 run as their accuracy. gpu_cpu_ari is from 0.19.2 or earlier. Times and memory of the simulated inputs were measured on 0.16.0."
   },
   "open17_v0170": {
     "composite": 0.783219,
@@ -1163,6 +1162,202 @@
       "vmhwm_gib": 6.746,
       "vram_gib": 0.19,
       "combined_gib": 6.937
+    }
+  },
+  "open17_v0201": {
+    "composite": 0.793176,
+    "mean_ari": 0.768503,
+    "mean_nmi": 0.806992,
+    "mean_macro_f1": 0.804032,
+    "mean_rare_f1": 0.597918,
+    "mean_k_error": 0.331708,
+    "cpu_8vcpu_total_wall_s": 35.2527,
+    "cpu_8vcpu_median_wall_s": 0.5001,
+    "cpu_8vcpu_vmhwm_gb": 0.566,
+    "l4_gpu_total_wall_s": 67.4152,
+    "l4_gpu_median_wall_s": 1.0939,
+    "l4_gpu_vmhwm_mb": 855.42,
+    "l4_gpu_peak_vram_mb": 359.0,
+    "rare_5sets": {
+      "macosko2015_retina": 0.312891,
+      "davie2018_drosophila_57k": 0.420901,
+      "zheng2017_pbmc68k": 0.414293,
+      "zheng_facs_rare_0p2pct": 0.876263,
+      "zheng_facs_rare_0p5pct": 0.965241
+    }
+  },
+  "open17_v0210": {
+    "composite": 0.79294,
+    "mean_ari": 0.767662,
+    "mean_nmi": 0.807107,
+    "mean_macro_f1": 0.80405,
+    "mean_rare_f1": 0.599078,
+    "mean_k_error": 0.334942,
+    "cpu_8vcpu_total_wall_s": 35.5785,
+    "cpu_8vcpu_median_wall_s": 0.3473,
+    "cpu_8vcpu_vmhwm_gb": 0.548,
+    "l4_gpu_total_wall_s": 63.9019,
+    "l4_gpu_median_wall_s": 0.6931,
+    "l4_gpu_vmhwm_mb": 832.48,
+    "l4_gpu_peak_vram_mb": 359.0,
+    "rare_5sets": {
+      "macosko2015_retina": 0.312891,
+      "davie2018_drosophila_57k": 0.426705,
+      "zheng2017_pbmc68k": 0.414293,
+      "zheng_facs_rare_0p2pct": 0.876263,
+      "zheng_facs_rare_0p5pct": 0.965241
+    }
+  },
+  "readme9_v0210": {
+    "mean_ari": 0.530177,
+    "mean_nmi": 0.720119,
+    "mean_macro_f1": 0.632961,
+    "mean_rare_f1": 0.546308,
+    "cpu_8vcpu_total_wall_s": 30.1769,
+    "cpu_8vcpu_median_wall_s": 3.2592,
+    "cpu_8vcpu_vmhwm_gb": 0.662,
+    "per": {
+      "pbmc3k": {
+        "K": 8,
+        "ari": 0.938241,
+        "nmi": 0.91911,
+        "mf1": 0.954568,
+        "rf1": 0.928571,
+        "s": 0.1648,
+        "sha": "e7ff4a5c59f54fd3"
+      },
+      "paul15": {
+        "K": 4,
+        "ari": 0.169464,
+        "nmi": 0.427025,
+        "mf1": 0.280352,
+        "rf1": 0.021575,
+        "s": 0.2157,
+        "sha": "3623302732ac3d0d"
+      },
+      "human_pancreas": {
+        "K": 39,
+        "ari": 0.41599,
+        "nmi": 0.694093,
+        "mf1": 0.597422,
+        "rf1": 0.432503,
+        "s": 2.0926,
+        "sha": "f4e9da737316bfa3"
+      },
+      "human_lung": {
+        "K": 45,
+        "ari": 0.552121,
+        "nmi": 0.742655,
+        "mf1": 0.690294,
+        "rf1": 0.804348,
+        "s": 3.7836,
+        "sha": "b11543694f1a494c"
+      },
+      "hydra_22k": {
+        "K": 32,
+        "ari": 0.655995,
+        "nmi": 0.836078,
+        "mf1": 0.687753,
+        "rf1": 0.607281,
+        "s": 2.6726,
+        "sha": "d1fb476ae1361b67"
+      },
+      "immune_33k": {
+        "K": 41,
+        "ari": 0.437427,
+        "nmi": 0.696441,
+        "mf1": 0.600567,
+        "rf1": 0.728083,
+        "s": 3.2858,
+        "sha": "c4077e24a32e5135"
+      },
+      "heart_60k": {
+        "K": 58,
+        "ari": 0.238527,
+        "nmi": 0.600632,
+        "mf1": 0.313306,
+        "rf1": 0.301792,
+        "s": 6.5191,
+        "sha": "90875bdc020f5157"
+      },
+      "mnist_70k": {
+        "K": 10,
+        "ari": 0.918649,
+        "nmi": 0.905922,
+        "mf1": 0.96214,
+        "rf1": null,
+        "s": 5.1059,
+        "sha": "19ebaa4f4c638d22"
+      },
+      "fmnist_70k": {
+        "K": 11,
+        "ari": 0.445182,
+        "nmi": 0.659114,
+        "mf1": 0.610248,
+        "rf1": null,
+        "s": 6.2304,
+        "sha": "af6c65924cc164a7"
+      }
+    },
+    "rare_f1_rule": "Cell types under 1% of the cells and of at least 5 cells, as for the other methods. Only heart has smaller types (two, of 2 cells each); counting them gives 0.287494 for heart and 0.544265 for the mean."
+  },
+  "starbursts_v0210": {
+    "skew140_fp": 0,
+    "skew140_total": 140,
+    "skewed_50d_18_fp": 0
+  },
+  "v0210_l4_hard8gib": {
+    "base": {
+      "K": 1,
+      "all_zero": true,
+      "vmhwm_mb": 2874.79,
+      "vram_mb": 8747.0,
+      "wall_s": 47.8944
+    },
+    "head": {
+      "K": 1,
+      "all_zero": true,
+      "vmhwm_mb": 2875.68,
+      "vram_mb": 8747.0,
+      "wall_s": 50.478
+    }
+  },
+  "v0210_paired_1M_x_32": {
+    "1m_null": {
+      "base": {
+        "K": 1,
+        "cpu_8vcpu_wall_s": 10.2253,
+        "cpu_8vcpu_vmhwm_gb": 0.504,
+        "l4_gpu_wall_s": 4.747,
+        "l4_gpu_vmhwm_mb": 796.69,
+        "l4_gpu_peak_vram_mb": 597.0
+      },
+      "head": {
+        "K": 1,
+        "cpu_8vcpu_wall_s": 9.9061,
+        "cpu_8vcpu_vmhwm_gb": 0.505,
+        "l4_gpu_wall_s": 4.6005,
+        "l4_gpu_vmhwm_mb": 795.8,
+        "l4_gpu_peak_vram_mb": 597.0
+      }
+    },
+    "1m_rare20": {
+      "base": {
+        "K": 20,
+        "cpu_8vcpu_wall_s": 36.5073,
+        "cpu_8vcpu_vmhwm_gb": 0.824,
+        "l4_gpu_wall_s": 30.5249,
+        "l4_gpu_vmhwm_mb": 1353.93,
+        "l4_gpu_peak_vram_mb": 763.0
+      },
+      "head": {
+        "K": 20,
+        "cpu_8vcpu_wall_s": 36.4405,
+        "cpu_8vcpu_vmhwm_gb": 0.824,
+        "l4_gpu_wall_s": 31.3325,
+        "l4_gpu_vmhwm_mb": 1361.88,
+        "l4_gpu_peak_vram_mb": 763.0
+      }
     }
   }
 }
