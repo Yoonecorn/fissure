@@ -27,6 +27,7 @@ from scipy import sparse
 from ._graph import _build_graph, _contacts, graph, shell
 from ._knn import CAPACITY, query_knn, resolve_device
 from . import _view
+from ._pbx import is_pbx_source, load_pbx_matrix
 from ._parts import Part, assemble, level, meet, name, tell, unite, names
 from ._propose import contract, propose, refine
 from ._stats import _SeenPy, coarsen
@@ -1377,6 +1378,8 @@ class Fissure:
         return self._fit_impl(X, _allow_parallel=True)
 
     def _fit_impl(self, X: np.ndarray, *, _allow_parallel: bool = True) -> "Fissure":
+        if is_pbx_source(X):
+            X = load_pbx_matrix(X)
         array = X.tocsr() if sparse.issparse(X) else np.asarray(X)
         if array.ndim != 2 or array.shape[0] == 0:
             raise ValueError(f"X must be a non-empty 2D array, got shape {array.shape}.")
@@ -2364,6 +2367,8 @@ class Fissure:
     def _transfer(self, X_new, *, probabilities, labels_ref=None, n_classes=None, fine_map=None, fine_n_classes=None, need_novelty=True):
         if self._X_ref is None:
             raise RuntimeError("Fissure instance is not fitted yet.")
+        if is_pbx_source(X_new):
+            X_new = load_pbx_matrix(X_new)
         array = X_new.tocsr() if sparse.issparse(X_new) else np.asarray(X_new)
         d = self._X_ref.shape[1]
         if array.ndim != 2 or array.shape[1] != d:

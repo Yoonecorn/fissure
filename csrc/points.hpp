@@ -52,6 +52,7 @@ inline void load_sparse(const Source& s, i64 i, double* out) {
       if (at == s.columns + s.d || *at != static_cast<u32>(k)) continue;
       k = at - s.columns;
     }
+    if (k < 0 || k >= s.d) continue;
     out[k] += static_cast<double>(x[p]);
   }
 }

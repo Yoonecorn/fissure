@@ -9,6 +9,7 @@ from typing import Any, Optional
 import numpy as np
 
 from . import _BACKEND, Fissure
+from ._pbx import is_pbx_source, read_pbx
 from ._provenance import build_provenance
 
 if _BACKEND == "native":
@@ -27,7 +28,14 @@ def _representation(adata: Any, use_rep: Optional[str]) -> dict:
     rep = params.get("use_rep")
     n_pcs = params.get("n_pcs")
     if rep is None:
-        rep = "X_pca" if n_pcs != 0 and "X_pca" in getattr(adata, "obsm", {}) else "X"
+        obsm = getattr(adata, "obsm", {})
+        uns = getattr(adata, "uns", {})
+        if n_pcs != 0 and "X_pca" in obsm:
+            rep = "X_pca"
+        elif "X_latent" in obsm and ("pbx" in uns or "panbiota" in uns):
+            rep = "X_latent"
+        else:
+            rep = "X"
     source = {"use_rep": rep}
     if rep != "X" and n_pcs is not None:
         source["n_pcs"] = int(n_pcs)
@@ -273,7 +281,8 @@ def fissure(
       - ``adata.uns[key_added]``: dict containing ``params``, ``n_clusters``, ``linkage``, ``stats``,
         compact frozen reference arrays, and (when ``n_candidates > n_clusters``) the site-level sub-canonical merge tree needed for ``fissure.tl.predict()`` after ``write_h5ad()``.
     """
-    target = adata.copy() if copy else adata
+    from_pbx = is_pbx_source(adata)
+    target = read_pbx(adata, as_anndata=True, load_counts=True) if from_pbx else (adata.copy() if copy else adata)
     source = _representation(target, use_rep)
     X = _extract_matrix(target, source)
     model = Fissure(device=device).fit(X)
@@ -332,7 +341,7 @@ def fissure(
     uns_payload["provenance"] = prov
     uns_payload["provenance_sha256"] = prov["provenance_sha256"]
     target.uns[key_added] = uns_payload
-    return target if copy else None
+    return target if (copy or from_pbx) else None
 
 
 def _legacy_order(X: np.ndarray) -> np.ndarray:
@@ -488,7 +497,8 @@ def predict(
     ``adata_new.obs[f'{key_added}_confidence']``, and OOD novelty score to
     ``adata_new.obs[f'{key_added}_novelty']``.
     """
-    target = adata_new.copy() if copy else adata_new
+    from_pbx = is_pbx_source(adata_new)
+    target = read_pbx(adata_new, as_anndata=True, load_counts=True) if from_pbx else (adata_new.copy() if copy else adata_new)
     model = _reconstruct_predictor(ref, key_ref=key_ref, device=device)
 
     if use_rep is None and not isinstance(ref, Fissure):
@@ -500,4 +510,4 @@ def predict(
     target.obs[key_added] = _categorical(pred, n_cats)
     target.obs[f"{key_added}_confidence"] = conf.astype(np.float32)
     target.obs[f"{key_added}_novelty"] = novelty
-    return target if copy else None
+    return target if (copy or from_pbx) else None

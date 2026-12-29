@@ -279,7 +279,7 @@ inline void vote_grouped_cached(
     const double* dist_glob,
     const double* rho_q,
     const double* width_q,
-    bool need_proba,
+    int need_proba,
     bool need_novelty,
     double* probs_out,
     double* nov_out,
@@ -287,13 +287,15 @@ inline void vote_grouped_cached(
   const i64 n_q = query.n;
   const i64 d = idx.d;
   const i64 K = idx.K;
-  if (n_q <= 0 || K <= 0) return;
+  if (n_q <= 0 || K <= 0 || k_ref <= 0) return;
 
   const int n_thr = std::max(1, threads);
   const double tiny = std::numeric_limits<double>::epsilon();
-  const double prune_margin = (need_proba || need_novelty)
-      ? (std::log(std::max<double>(1.0, static_cast<double>(K))) - std::log(0.5 * tiny))
-      : 1e-12;
+  const double prune_margin = (need_proba >= 2)
+      ? std::numeric_limits<double>::infinity()
+      : ((need_proba || need_novelty)
+             ? (std::log(std::max<double>(1.0, static_cast<double>(K))) - std::log(0.5 * tiny))
+             : 1e-12);
 
   // Preload normalized queries ONCE (contiguous double rows + norms) so every phase reuses them cleanly!
   std::vector<double> Q_all(static_cast<std::size_t>(n_q) * static_cast<std::size_t>(d));

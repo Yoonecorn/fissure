@@ -44,6 +44,6 @@ extern "C" int fissure_grouped_vote(
     i64 need_proba, i64 need_novelty, double* probs_out, double* nov_out, int threads) {
   return guard([&] {
     vote_grouped_cached(*static_cast<const GroupedIndex*>(handle), *ref, *query, k_ref,
-                        ids_glob, dist_glob, rho_q, width_q, need_proba != 0, need_novelty != 0, probs_out, nov_out, threads);
+                        ids_glob, dist_glob, rho_q, width_q, static_cast<int>(need_proba), need_novelty != 0, probs_out, nov_out, threads);
   });
 }

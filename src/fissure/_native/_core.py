@@ -17,6 +17,7 @@ from typing import Optional, Tuple
 import numpy as np
 
 from .. import _view
+from .._pbx import is_pbx_source, load_pbx_matrix
 from .._parts import assemble, elsewhere, moved, names
 from . import _native
 from ._device import resolve_device
@@ -840,7 +841,9 @@ class Fissure:
         self._join_scores_ = None
 
     def fit(self, X: np.ndarray) -> "Fissure":
-        """Fit on a finite, non-empty observations-by-features matrix."""
+        """Fit on a finite, non-empty observations-by-features matrix or `.pbx` source."""
+        if is_pbx_source(X):
+            X = load_pbx_matrix(X)
         array = X.tocsr() if hasattr(X, "tocsr") else np.asarray(X)
         if array.ndim != 2 or array.shape[0] == 0:
             raise ValueError(f"X must be a non-empty 2D array, got shape {array.shape}.")
@@ -1287,7 +1290,7 @@ class Fissure:
 
         return state["gidx"].vote(
             sites, points, self._k_ref, ids_glob, dist_glob, rho, width,
-            need_proba=(need_proba or need_novelty), need_novelty=need_novelty,
+            need_proba=(2 if exact_all else int(bool(need_proba or need_novelty))), need_novelty=need_novelty,
         )
 
     def _vote_raw(self, raw, *, labels_ref=None, n_classes=None, fine_map=None, fine_n_classes=None, need_proba=True, need_novelty=True, state=None):
@@ -1364,6 +1367,8 @@ class Fissure:
     def _transfer(self, X_new, *, probabilities, labels_ref=None, n_classes=None, fine_map=None, fine_n_classes=None, need_novelty=True):
         if self._sites is None:
             raise RuntimeError("Fissure instance is not fitted yet.")
+        if is_pbx_source(X_new):
+            X_new = load_pbx_matrix(X_new)
         array = X_new.tocsr() if hasattr(X_new, "tocsr") else np.asarray(X_new)
         self._verify()
         d = self._sites.d

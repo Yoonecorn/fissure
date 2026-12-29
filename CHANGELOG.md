@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.23.2] - 2026-12-28
+
+### Added
+- **Zero-dependency native `.pbx` (`PBX1 v1`) ingestion (`src/fissure/_pbx.py`):** Direct `.pbx` file path, HTTP(S) Range URL, and `PbxReader` support across `Fissure.fit()`, `Fissure.predict()`, `Fissure.predict_proba()`, `fissure.fissure()`, `fissure.tl.fissure()`, and `fissure.tl.predict()`. Automatically selects dense `latent` embeddings when present and falls back to float32 CSR `counts` (with pure-stdlib `zlib` deflate-raw gene-shard fallback when `zstandard` is absent, full CRC-32 & bounds verification, `gene/svg` category decoding, `NaN` preservation, and held-back `rheon_*`/`meta.flow` filtering). Exports `read_pbx`, `is_pbx_source`, `PbxReader`, and `PbxError`.
+- **Command-line interface (`src/fissure/__main__.py`, `[project.scripts] fissure`):** Supports `fissure input.pbx -o labels.tsv`, HTTP(S) Range URLs, `--rep auto|latent|counts`, `--n-clusters`, `--predict-ref`, and `.npy`/`.npz`/`.h5ad` inputs.
+- **Self-contained offline `.pbx` CI suite (`tests/test_pbx.py`):** Synthetic PBX1 writer covering `latent` and `counts`-only parity, CRC-32 corruption & truncation rejection, bounds/overflow guards, `gene/svg` categories, `NaN` preservation, localhost HTTP Range URLs, CLI invocation, and `tl.fissure()`/`tl.predict()` provenance.
+
+### Fixed
+- Forwarded `exact_all=True` in `src/fissure/_native/_core.py::_vote()` through `fissure_grouped_vote()` (`need_proba >= 2` disables pruning in `csrc/grouped.hpp`) and added `k_ref <= 0` to `csrc/grouped.hpp`'s defensive early-return guard.
+
 ## [0.23.1] — 2026-12-28
 
 - **Compiled C++20 `GroupedIndex` Transfer Voting (`csrc/grouped.hpp`, `csrc/api_neighbors.inc`, `src/fissure/_native/_core.py`, `_native.py`):**

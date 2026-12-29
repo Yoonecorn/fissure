@@ -674,7 +674,7 @@ class GroupedIndex:
             np.ascontiguousarray(dist_glob, dtype=np.float64),
             np.ascontiguousarray(rho_q, dtype=np.float64),
             np.ascontiguousarray(width_q, dtype=np.float64),
-            1 if need_proba else 0, 1 if need_novelty else 0, probs, nov,
+            int(need_proba), 1 if need_novelty else 0, probs, nov,
         )
         return probs.astype(np.float32), nov
 

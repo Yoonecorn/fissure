@@ -1,4 +1,4 @@
-# FISSURE (v0.23.0)
+# FISSURE (v0.23.2)
 
 **Zero-tuning, GPU-accelerated hierarchical clustering with calibrated null rejection.**
 
@@ -218,7 +218,37 @@ Datasets marked † were held out in v0.1.0 (candidates in later releases were e
 | `predict()` on MNIST, 11,211 unseen cells | 93,713 cells/s; test ARI 0.953; OOD AUROC 0.949 | 0.120 s | — |
 | `predict()` on Hydra, 4,348 unseen cells | 48,694 cells/s; test ARI 0.578; OOD AUROC 0.964 | 0.089 s | — |
 
-## Known limitations (v0.23.0)
+## Native `.pbx` (`PBX1 v1`) Ingestion & CLI
+
+FISSURE ingests Panbiota `.pbx` (`PBX1 v1`) cell files and HTTP(S) Range URLs directly with **zero new mandatory dependencies** (pure Python stdlib `zlib` + `numpy`, using optional `zstandard` / `panbiota_atlas` when installed and falling back automatically to bit-identical deflate-raw gene shards with full header, directory, block, and shard CRC-32 and bounds verification):
+
+```python
+import fissure
+from fissure import Fissure, read_pbx
+
+# Direct fit / predict / predict_proba on a local .pbx path or HTTP(S) Range URL
+# (auto-selects dense `latent` when present, else float32 CSR `counts`)
+model = Fissure().fit("sample.pbx")
+labels = model.predict("query.pbx")
+probs, novelty = model.predict_proba("https://example.org/query.pbx")
+
+# Scanpy-style AnnData interface (preserves cell/* obs columns & gene/svg categories)
+adata = fissure.tl.fissure("sample.pbx")
+adata_q = fissure.tl.predict("query.pbx", adata)
+
+# Inspect cell/* metadata, gene/svg categories, and counts without anndata
+data = read_pbx("sample.pbx")
+```
+
+Command-line interface (`fissure`, installed via `[project.scripts]`):
+
+```bash
+fissure sample.pbx -o labels.tsv
+fissure query.pbx --predict-ref sample.pbx -o predictions.tsv
+fissure sample.pbx --rep counts -o labels_counts.tsv
+```
+
+## Known limitations (v0.23.2)
 
 - **Ultra-rare dense-atlas subtypes & closely related OOD pairs:** Real 0.2% blood-cell spikes reach 0.88 rare-group F1 (up from 0.27 in v0.16.1; 0.97 at 0.5%), while densely overlapping multi-lineage atlases (retina 0.31, Drosophila 0.43 — up from 0.23 and 0.38 in v0.19.2) still leave rare-subtype headroom; OOD novelty AUROC is 0.970 on Hydra (last-2; 0.837 across 5 splits), 0.940 on MNIST (4-split mean; 0.954 on 2-digit holdout), 0.753 on Human lung, 0.927 on Immune 33k, and 0.850 averaged across five closely related blood-subtype pairs.
 - **GPU VRAM & host page-cache RSS:** GPU-resident caching speeds up large fits up to 2.85× at higher VRAM (0.58–2.34 GiB at 1M–10M; 11.34 GiB grouped and 20.84 GiB connected at 100M on an L4). On 32 GiB hosts, mapped page-cache RSS rises on grouped 20M/100M (3.47/16.38 GiB) and is reclaimed automatically under tighter RAM limits (verified on 40M × 50 in v0.23.0 at 2.73 GiB host VmHWM / 8.54 GiB GPU-cached VRAM in 50.85 s inside a hard 8 GiB host cgroup; set `FISSURE_NO_MALLOPT=1` to disable library-load glibc `mallopt(4 MiB)`).

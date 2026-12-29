@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-__version__ = "0.23.1"
+__version__ = "0.23.2"
 
 
 def _use_native() -> bool:
@@ -37,5 +37,6 @@ else:
     _BACKEND = "python"
 
 from . import tl
+from ._pbx import PbxError, PbxReader, is_pbx_source, read_pbx
 
-__all__ = ["Fissure", "fissure", "tl", "__version__"]
+__all__ = ["Fissure", "fissure", "tl", "read_pbx", "is_pbx_source", "PbxReader", "PbxError", "__version__"]
