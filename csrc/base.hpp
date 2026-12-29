@@ -469,8 +469,6 @@ constexpr int kLanes = 4;
 // a value would be lost wherever the type names a template.
 typedef float vfloat __attribute__((vector_size(kLanes * 4)));
 typedef float vfloatu __attribute__((vector_size(kLanes * 4), aligned(4), may_alias));
-typedef double vdouble8 __attribute__((vector_size(64)));
-typedef double vdouble8u __attribute__((vector_size(64), aligned(8), may_alias));
 #if defined(__AVX512F__)
 constexpr int kNative = 8;
 #elif defined(__AVX2__)
@@ -553,15 +551,72 @@ inline u32 vmask_ge(vfloat a, vfloat b) {
 #endif
 }
 
-// Fixed eight-lane accumulation: the same bits at every vector width.
-inline double sum8(const vdouble8& v) {
-  return ((v[0] + v[4]) + (v[2] + v[6])) + ((v[1] + v[5]) + (v[3] + v[7]));
-}
+// Fixed eight-lane register-resident accumulation: exact same reduction tree at every vector width.
+template <int N>
+struct Lanes {
+  using Half = Lanes<N / 2>;
+  Half low, high;
+  static Lanes load(const double* p) { return {Half::load(p), Half::load(p + N / 2)}; }
+  static Lanes gather(const double* x, const u16* at) { return {Half::gather(x, at), Half::gather(x, at + N / 2)}; }
+  void store(double* p) const { low.store(p); high.store(p + N / 2); }
+  friend Lanes operator+(const Lanes& a, const Lanes& b) { return {a.low + b.low, a.high + b.high}; }
+  friend Lanes operator-(const Lanes& a, const Lanes& b) { return {a.low - b.low, a.high - b.high}; }
+  friend Lanes operator*(const Lanes& a, const Lanes& b) { return {a.low * b.low, a.high * b.high}; }
+  friend Lanes operator*(double f, const Lanes& a) { return {f * a.low, f * a.high}; }
+  friend Lanes larger(const Lanes& a, const Lanes& b) { return {larger(a.low, b.low), larger(a.high, b.high)}; }
+  Lanes& operator+=(const Lanes& a) { return *this = *this + a; }
+  Lanes& operator-=(const Lanes& a) { return *this = *this - a; }
+  double sum() const { return (low + high).sum(); }
+  double most() const { return larger(low, high).most(); }
+};
+template <>
+struct Lanes<kNative> {
+  vdouble v;
+  static Lanes load(const double* p) { return {*reinterpret_cast<const vdoubleu*>(p)}; }
+  static Lanes gather(const double* x, const u16* at) {
+#if defined(__AVX512F__)
+    return {vdouble{x[at[0]], x[at[1]], x[at[2]], x[at[3]], x[at[4]], x[at[5]], x[at[6]], x[at[7]]}};
+#elif defined(__AVX2__)
+    return {vdouble{x[at[0]], x[at[1]], x[at[2]], x[at[3]]}};
+#else
+    return {vdouble{x[at[0]], x[at[1]]}};
+#endif
+  }
+  void store(double* p) const { *reinterpret_cast<vdoubleu*>(p) = v; }
+  friend Lanes operator+(const Lanes& a, const Lanes& b) { return {a.v + b.v}; }
+  friend Lanes operator-(const Lanes& a, const Lanes& b) { return {a.v - b.v}; }
+  friend Lanes operator*(const Lanes& a, const Lanes& b) { return {a.v * b.v}; }
+  friend Lanes operator*(double f, const Lanes& a) { return {vsplat(f) * a.v}; }
+  friend Lanes larger(const Lanes& a, const Lanes& b) { return {a.v > b.v ? a.v : b.v}; }
+  Lanes& operator+=(const Lanes& a) { return *this = *this + a; }
+  Lanes& operator-=(const Lanes& a) { return *this = *this - a; }
+  template <class Fold>
+  double folded(Fold&& fold) const {
+    double x[kNative];
+    store(x);
+    for (int n = kNative / 2; n; n /= 2) {
+      for (int k = 0; k < n; ++k) x[k] = fold(x[k], x[k + n]);
+    }
+    return x[0];
+  }
+  double sum() const {
+#if defined(__AVX512F__)
+    return ((v[0] + v[4]) + (v[2] + v[6])) + ((v[1] + v[5]) + (v[3] + v[7]));
+#elif defined(__AVX2__)
+    return (v[0] + v[2]) + (v[1] + v[3]);
+#else
+    return v[0] + v[1];
+#endif
+  }
+  double most() const { return folded([](double a, double b) { return std::max(a, b); }); }
+};
+using Eight = Lanes<8>;
+
 inline double dot(const double* a, const double* b, i64 n) {
-  vdouble8 acc{};
+  Eight acc{};
   i64 i = 0;
-  for (; i + 8 <= n; i += 8) acc += *reinterpret_cast<const vdouble8u*>(a + i) * *reinterpret_cast<const vdouble8u*>(b + i);
-  double s = sum8(acc);
+  for (; i + 8 <= n; i += 8) acc += Eight::load(a + i) * Eight::load(b + i);
+  double s = acc.sum();
   for (; i < n; ++i) s += a[i] * b[i];
   return s;
 }
@@ -571,12 +626,9 @@ inline double maximum(const double* x, i64 n) {
   double top = -kInf;
   i64 p = 0;
   if (n >= 8) {
-    vdouble8 v = *reinterpret_cast<const vdouble8u*>(x);
-    for (p = 8; p + 8 <= n; p += 8) {
-      const vdouble8u& u = *reinterpret_cast<const vdouble8u*>(x + p);
-      v = u > v ? u : v;
-    }
-    for (int k = 0; k < 8; ++k) top = std::max(top, v[k]);
+    Eight v = Eight::load(x);
+    for (p = 8; p + 8 <= n; p += 8) v = larger(Eight::load(x + p), v);
+    top = v.most();
   }
   for (; p < n; ++p) top = std::max(top, x[p]);
   return top;
@@ -584,14 +636,10 @@ inline double maximum(const double* x, i64 n) {
 
 // sum_p w[p] x[col[p]] in the same eight lanes.
 inline double gather_dot(const double* w, const u16* col, const double* x, i64 n) {
-  vdouble8 acc{};
+  Eight acc{};
   i64 p = 0;
-  for (; p + 8 <= n; p += 8) {
-    const vdouble8 v = {x[col[p]],     x[col[p + 1]], x[col[p + 2]], x[col[p + 3]],
-                        x[col[p + 4]], x[col[p + 5]], x[col[p + 6]], x[col[p + 7]]};
-    acc += *reinterpret_cast<const vdouble8u*>(w + p) * v;
-  }
-  double s = sum8(acc);
+  for (; p + 8 <= n; p += 8) acc += Eight::load(w + p) * Eight::gather(x, col + p);
+  double s = acc.sum();
   for (; p < n; ++p) s += w[p] * x[col[p]];
   return s;
 }

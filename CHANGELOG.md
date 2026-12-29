@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.23.3] - 2026-12-28
+
+### Performance
+- **Zero-math-change register-resident `Lanes<8>` SIMD (`csrc/base.hpp`, `csrc/spectrum.hpp`):** Replaced 64-byte stack-spilling `vdouble8` accumulators in `gather_dot`, `dot`, and `spectrum` with native-width register-resident `Lanes<8>` (two YMM registers on AVX2, four XMM on SSE2, one ZMM on AVX-512) and direct zero-spill register `sum()` reductions.
+- **Paired 4-core CPU AB/BA (`26 / 26` Open-17 + README-9 atlases, `0 / 52` SHA-256 label diffs across both ISAs):**
+  - **`x86-64-v3` (AVX2):** Open-17 **`80.47 -> 60.87 s` (`1.322×` / `+32.2%`)** (`Retina 44k 1.392×`, `Fly 57k 1.363×`, `PBMC 68k 1.272×`), README-9 **`64.93 -> 61.13 s` (`1.062×`)**, peak `VmHWM` **`551.2 -> 537.8 MiB` (`-13.4 MiB`)**.
+  - **`x86-64-v4` (AVX-512):** Open-17 **`62.24 -> 59.45 s` (`1.047×`)**, README-9 **`60.23 -> 59.16 s` (`1.018×`)**, peak `VmHWM` **`550.3 -> 539.1 MiB` (`-11.2 MiB`)**.
+- **Systems & Quality:** Zero clustering/prediction math changes, zero new constants (`9` unchanged), zero new dependencies, `6/6` Clang 18 & GCC 13 3-ISA `-Wall -Wextra -Werror` (`0` warnings), and Clang 18 ASan+UBSan+`-ftrivial-auto-var-init=pattern` (`0` errors).
+
 ## [0.23.2] - 2026-12-28
 
 ### Added

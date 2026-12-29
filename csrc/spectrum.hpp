@@ -9,14 +9,14 @@ namespace detail {
 
 // row -= p w + q v elementwise; returns the new row times u in eight lanes.
 inline double shear(double* row, double p, const double* w, double q, const double* v, const double* u, i64 n) {
-  vdouble8 acc{};
+  Eight acc{};
   i64 j = 0;
   for (; j + 8 <= n; j += 8) {
-    vdouble8u& r = *reinterpret_cast<vdouble8u*>(row + j);
-    r -= p * *reinterpret_cast<const vdouble8u*>(w + j) + q * *reinterpret_cast<const vdouble8u*>(v + j);
-    acc += r * *reinterpret_cast<const vdouble8u*>(u + j);
+    Eight r = Eight::load(row + j) - (p * Eight::load(w + j) + q * Eight::load(v + j));
+    r.store(row + j);
+    acc += r * Eight::load(u + j);
   }
-  double s = sum8(acc);
+  double s = acc.sum();
   for (; j < n; ++j) {
     row[j] -= p * w[j] + q * v[j];
     s += row[j] * u[j];

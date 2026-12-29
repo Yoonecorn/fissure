@@ -1,4 +1,4 @@
-# FISSURE (v0.23.2)
+# FISSURE (v0.23.3)
 
 **Zero-tuning, GPU-accelerated hierarchical clustering with calibrated null rejection.**
 
@@ -24,6 +24,10 @@ FISSURE (`fissure-cluster`) replaces resolution-parameter clustering such as Lei
 FISSURE builds an adaptive reversible contact graph at local empty-ball scale, proposes candidate groups by spectral sweep, and greedily merges any pair whose diffusion separation fails an analytical likelihood and unimodal-spread test against a localized background.
 
 The full mathematical derivation is in [METHOD.md](METHOD.md).
+
+### What's new in v0.23.3
+
+- **Zero-math-change register-resident `Lanes<8>` SIMD (`csrc/base.hpp`, `csrc/spectrum.hpp`):** Replaces 64-byte stack-spilling `vdouble8` accumulators in `gather_dot`, `dot`, and `spectrum` with native-width register-resident `Lanes<8>` and direct zero-spill register `sum()` reductions. On matched 4-core CPU AB/BA benchmarks across all 26 Open-17 + README-9 atlases (`0 / 52` SHA-256 label diffs across both ISAs), Open-17 wall time drops **80.47 -> 60.87 s (`1.322×` / `+32.2%`)** on `x86-64-v3` (AVX2 — Retina `1.392×`, Fly 57k `1.363×`, PBMC 68k `1.272×`) and **62.24 -> 59.45 s (`1.047×`)** on `x86-64-v4` (AVX-512), README-9 improves **64.93 -> 61.13 s (`1.062×`)** on AVX2 and **60.23 -> 59.16 s (`1.018×`)** on AVX-512, and peak `VmHWM` drops `11.2–13.4 MiB` (`551.2 -> 537.8 MiB` AVX2).
 
 ### What's new in v0.23.1
 
@@ -248,7 +252,7 @@ fissure query.pbx --predict-ref sample.pbx -o predictions.tsv
 fissure sample.pbx --rep counts -o labels_counts.tsv
 ```
 
-## Known limitations (v0.23.2)
+## Known limitations (v0.23.3)
 
 - **Ultra-rare dense-atlas subtypes & closely related OOD pairs:** Real 0.2% blood-cell spikes reach 0.88 rare-group F1 (up from 0.27 in v0.16.1; 0.97 at 0.5%), while densely overlapping multi-lineage atlases (retina 0.31, Drosophila 0.43 — up from 0.23 and 0.38 in v0.19.2) still leave rare-subtype headroom; OOD novelty AUROC is 0.970 on Hydra (last-2; 0.837 across 5 splits), 0.940 on MNIST (4-split mean; 0.954 on 2-digit holdout), 0.753 on Human lung, 0.927 on Immune 33k, and 0.850 averaged across five closely related blood-subtype pairs.
 - **GPU VRAM & host page-cache RSS:** GPU-resident caching speeds up large fits up to 2.85× at higher VRAM (0.58–2.34 GiB at 1M–10M; 11.34 GiB grouped and 20.84 GiB connected at 100M on an L4). On 32 GiB hosts, mapped page-cache RSS rises on grouped 20M/100M (3.47/16.38 GiB) and is reclaimed automatically under tighter RAM limits (verified on 40M × 50 in v0.23.0 at 2.73 GiB host VmHWM / 8.54 GiB GPU-cached VRAM in 50.85 s inside a hard 8 GiB host cgroup; set `FISSURE_NO_MALLOPT=1` to disable library-load glibc `mallopt(4 MiB)`).
