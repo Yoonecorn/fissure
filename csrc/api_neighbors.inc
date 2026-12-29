@@ -27,3 +27,23 @@ extern "C" void fissure_gpu_always(int always) {
 extern "C" void fissure_gpu_tally(i64* out) {
   for (int i = 0; i < 4; ++i) out[i] = gpu_tally[i].exchange(0);
 }
+
+// Persistent single-pass grouped top-k_g transfer voting index with exact per-subball pruning.
+extern "C" void* fissure_grouped_create(
+    const Source* ref, const i32* labels, i64 K,
+    const double* counts_ref, const double* rho_in, const double* seff_in, const double* ref_e, const double* c_g,
+    int threads) {
+  std::unique_ptr<GroupedIndex> h;
+  const int st = guard([&] { h = make_grouped_index(*ref, labels, K, counts_ref, rho_in, seff_in, ref_e, c_g, threads); });
+  return st ? nullptr : h.release();
+}
+extern "C" void fissure_grouped_free(void* handle) { delete static_cast<GroupedIndex*>(handle); }
+extern "C" int fissure_grouped_vote(
+    const void* handle, const Source* ref, const Source* query, i64 k_ref,
+    const i32* ids_glob, const double* dist_glob, const double* rho_q, const double* width_q,
+    i64 need_proba, i64 need_novelty, double* probs_out, double* nov_out, int threads) {
+  return guard([&] {
+    vote_grouped_cached(*static_cast<const GroupedIndex*>(handle), *ref, *query, k_ref,
+                        ids_glob, dist_glob, rho_q, width_q, need_proba != 0, need_novelty != 0, probs_out, nov_out, threads);
+  });
+}

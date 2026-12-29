@@ -643,3 +643,44 @@ def row_hash(x):
     if n > 0:
         call("fissure_row_hash", arr, n, d, code, row_h, agg)
     return row_h, agg
+
+
+class GroupedIndex:
+    """Persistent cached per-cluster packed binary32 panel index with exact zero-approximation per-subball pruning."""
+    def __init__(self, ref, labels, K, counts_ref, rho_in, seff_in, ref_e, c_g):
+        self._K = int(K)
+        fn = _lib.fissure_grouped_create
+        fn.restype = c_void_p
+        args = list(_convert((
+            byref(ref._c), np.ascontiguousarray(labels, dtype=np.int32), int(K),
+            np.ascontiguousarray(counts_ref, dtype=np.float64),
+            np.ascontiguousarray(rho_in, dtype=np.float64),
+            np.ascontiguousarray(seff_in, dtype=np.float64),
+            np.ascontiguousarray(ref_e, dtype=np.float64),
+            np.ascontiguousarray(c_g, dtype=np.float64),
+        )))
+        self._handle = fn(*args, c_int(threads()))
+        if not self._handle:
+            raise RuntimeError("fissure_grouped_create failed.")
+
+    def vote(self, ref, query, k_ref, ids_glob, dist_glob, rho_q, width_q, need_proba=True, need_novelty=True):
+        n_q = int(query.n)
+        probs = np.empty((n_q, self._K), dtype=np.float64)
+        nov = np.empty(n_q, dtype=np.float64) if need_novelty else None
+        call(
+            "fissure_grouped_vote",
+            c_void_p(self._handle), byref(ref._c), byref(query._c), int(k_ref),
+            np.ascontiguousarray(ids_glob, dtype=np.int32),
+            np.ascontiguousarray(dist_glob, dtype=np.float64),
+            np.ascontiguousarray(rho_q, dtype=np.float64),
+            np.ascontiguousarray(width_q, dtype=np.float64),
+            1 if need_proba else 0, 1 if need_novelty else 0, probs, nov,
+        )
+        return probs.astype(np.float32), nov
+
+    def __del__(self):
+        h = getattr(self, "_handle", None)
+        if h:
+            self._handle = None
+            try: _lib.fissure_grouped_free(c_void_p(h))
+            except Exception: pass

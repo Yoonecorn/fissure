@@ -1734,3 +1734,65 @@ def test_v0230_part_cache_bounded_and_pickle_lean():
     p2, n2 = m2.predict_proba(Q)
     assert float(np.max(np.abs(p0 - p2))) == 0.0
     assert float(np.max(np.abs(n0 - n2))) == 0.0
+
+
+def test_v0231_grouped_index_exact_parity_determinism_and_lifecycle():
+    """Verify v0.23.1 cached GroupedIndex matches Pure-Python <= 1e-14, is thread-deterministic, and leaks 0 FDs."""
+    import gc, os, pickle
+    from fissure._core import Fissure as PyFissure
+    from fissure._native._core import Fissure as NatFissure
+
+    rg = np.random.default_rng(2026)
+    X = np.vstack([
+        rg.normal(0.0, 1.0, (120, 20)) + np.eye(1, 20, 0) * 10.0,
+        rg.normal(0.0, 1.0, (120, 20)) + np.eye(1, 20, 1) * 10.0,
+        rg.normal(0.0, 4.0, (120, 20)) + np.eye(1, 20, 2) * 30.0,
+        rg.normal(0.0, 0.5, (10, 20)) + np.eye(1, 20, 3) * 14.0,
+        rg.normal(0.0, 0.5, (2, 20)) + np.eye(1, 20, 4) * 18.0,
+        np.eye(1, 20, 5) * 22.0,
+    ]).astype(np.float64)
+    Q = np.vstack([
+        X[:15] + rg.normal(0.0, 0.3, (15, 20)),
+        X[-13:] + rg.normal(0.0, 0.2, (13, 20)),
+        rg.normal(0.0, 1.0, (12, 20)) + 25.0,
+    ]).astype(np.float64)
+
+    m_nat = NatFissure("cpu").fit(X)
+    m_py = PyFissure("cpu").fit(X)
+    p_n, n_n = m_nat.predict_proba(Q)
+    p_p, n_p = m_py.predict_proba(Q)
+    assert np.array_equal(m_nat.predict(Q), m_py.predict(Q))
+    assert float(np.max(np.abs(p_n - p_p))) <= 1e-14
+    assert float(np.max(np.abs(n_n - n_p))) <= 1e-14
+    p1_n, n1_n = m_nat.predict_proba(Q[:1])
+    p1_p, n1_p = m_py.predict_proba(Q[:1])
+    assert float(np.max(np.abs(p1_n - p1_p))) <= 1e-14
+    assert float(np.max(np.abs(n1_n - n1_p))) <= 1e-14
+    prev_thr = os.environ.get("FISSURE_NUM_THREADS")
+    try:
+        outs = {}
+        for nt in ("1", "4", "8"):
+            os.environ["FISSURE_NUM_THREADS"] = nt
+            outs[nt] = m_nat.predict_proba(Q)
+        for nt in ("4", "8"):
+            assert np.array_equal(outs["1"][0], outs[nt][0])
+            assert np.array_equal(outs["1"][1], outs[nt][1])
+    finally:
+        if prev_thr is None: os.environ.pop("FISSURE_NUM_THREADS", None)
+        else: os.environ["FISSURE_NUM_THREADS"] = prev_thr
+    fd0 = len(os.listdir("/proc/self/fd"))
+    b0 = pickle.dumps(m_nat)
+    for _ in range(10):
+        for k in (1, 2, 3, 4, 5):
+            if k <= m_nat.n_clusters_:
+                _ = m_nat.predict(Q, n_clusters=k)
+                assert len(m_nat._part_cache) <= 2
+    b1 = pickle.dumps(m_nat)
+    assert len(b1) == len(b0)
+    m_re = pickle.loads(b1)
+    pr_re, nv_re = m_re.predict_proba(Q)
+    assert float(np.max(np.abs(pr_re - p_n))) == 0.0
+    assert float(np.max(np.abs(nv_re - n_n))) == 0.0
+    del m_nat, m_re, m_py
+    gc.collect()
+    assert len(os.listdir("/proc/self/fd")) == fd0

@@ -51,6 +51,7 @@ extern "C" int fissure_lanes() { return kLanes; }
 #include "api_dense.inc"
 #include "api_rows.inc"  // exports extern "C" fissure_row_hash (TD-269) & row/landmark APIs
 #include "api_blocks.inc"
+#include "grouped.hpp"
 #include "api_neighbors.inc"
 #include "api_graph.inc"
 #include "api_propose.inc"

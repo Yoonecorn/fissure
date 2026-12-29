@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.23.1] — 2026-12-28
+
+- **Compiled C++20 `GroupedIndex` Transfer Voting (`csrc/grouped.hpp`, `csrc/api_neighbors.inc`, `src/fissure/_native/_core.py`, `_native.py`):**
+  - Replaced the Python per-cluster query loop, `sub_sources` copies, and `_subball_cover` branch-and-bound in `src/fissure/_native/_core.py` (`-230` lines) with a single persistent per-partition C++20 `GroupedIndex` (`csrc/grouped.hpp`) featuring cluster-outer active-query compaction, fast 1-sphere rejection + up-to-8 exact Voronoi subball bounds, `margin = 0` (`1e-12` tie guard) pruning for `predict()` (including exact `all_single` and `wc == 1.0` disconnected-component fast paths), and exact IEEE-754 float64 half-ULP pruning for `predict_proba()`. Zero math changes, zero new sensitive constants (`9` unchanged), and `1t == 4t == 8t` bit-exact thread determinism.
+  - **Paired 4-core CPU AB/BA warm `predict()` / `predict_proba()` speedups (`v0.23.0 -> v0.23.1`, `fissure-v0231-final-6b32e41d`):**
+    - `Hydra 22k`: **`3.48× / 1.49×`** (`0.5206 -> 0.1494 s` / `0.5222 -> 0.3498 s`)
+    - `PBMC 3k`: **`3.25× / 3.04×`** (`0.0290 -> 0.0089 s` / `0.0290 -> 0.0095 s`)
+    - `Human lung`: **`3.20× / 1.23×`** (`0.9103 -> 0.2844 s` / `0.9751 -> 0.7944 s`)
+    - `Heart 60k` (`K = 54`): **`2.77× / 1.48×`** (`2.8969 -> 1.0454 s` / `3.0095 -> 2.0372 s`)
+    - `Immune 33k`: **`2.42× / 1.27×`** (`0.9533 -> 0.3942 s` / `0.9647 -> 0.7580 s`)
+    - `Fashion-MNIST 70k`: **`1.76× / 1.05×`** (`1.2833 -> 0.7280 s` / `1.3428 -> 1.2800 s`)
+    - `MNIST 70k`: **`1.56× / 1.10×`** (`1.6286 -> 1.0423 s` / `1.6679 -> 1.5213 s`)
+    - **Exact parity across all `113,181` tested queries (`7` real atlases + `3` synthetic scales + `125×` tight/diffuse):** **`0` label diffs**, **`max_p_diff <= 8.7e-20`**, **`max_n_diff <= 2.22e-15`**, and **`0 / 26` Open-17 + README-9 `fit()` SHA-256 diffs** vs `v0.23.0`.
+- **`numpy 2.6` Compatibility (`src/fissure/_parts.py:191`):** Replaced the lone `np.append` call in `grain()` with `np.concatenate` (`0` `np.append` hits across `src/` and `tests/`, verified under `-W error::FutureWarning`).
+- **Verification & Honest Tradeoffs:**
+  - Added permanent `tests/test_native.py::test_v0231_grouped_index_exact_parity_determinism_and_lifecycle` (Native == Pure-Python `<= 1e-14`, `1t == 4t == 8t` bit-exact, `0` FD leaks across 50 build/evict/pickle cycles, constant pickle size). Full Spot `anndata` pytest: Zero-`.so` Pure-Python `test_provenance.py` (`3 passed`), Native (`169 passed, 8 skipped`), Pure-Python (`93 passed, 2 skipped`); `6/6` Clang 18 & GCC 13 3-ISA `-Werror` (`0` warnings); Clang 18 ASan + UBSan + `-ftrivial-auto-var-init=pattern` (`12 passed, 0 errors`); all `5/5` preemption reproducers `= 1.000`; `0/18` `ub_18`, `0/36` `kofn_36`, `0/24` `moh_24`, `[1, 1, 1]` constant-density nulls.
+  - **Honest tradeoff:** On synthetic 50D isotropic disconnected Gaussian clouds (`tr.py`), `200k × 40` `predict()` is `1.05×` faster (`20.12 -> 19.19 s`, `predict_proba()` `19.35 -> 19.48 s`), while `20k × 10` (`0.275 -> 0.300 s`) and `50k × 40` (`2.331 -> 2.620 s`) run `0.89–0.92×` because overlapping 50D isotropic spheres prune less than `nearest.hpp`'s 16D PCA balls on single-pass panel scans.
+
 ## [0.23.0] — 2026-12-28
 
 - **Law 1 — Interval-Order-Statistic Projected Diffusion Clock, `D16` `O(1)`-Scratch Streaming Landmarks & `D17b` Double-Precision Survey (`fit()`):**

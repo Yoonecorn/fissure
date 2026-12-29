@@ -25,6 +25,12 @@ FISSURE builds an adaptive reversible contact graph at local empty-ball scale, p
 
 The full mathematical derivation is in [METHOD.md](METHOD.md).
 
+### What's new in v0.23.1
+
+- **Compiled C++20 `GroupedIndex` transfer voting (`1.56×–3.48×` faster `predict()` & `1.05×–3.04×` faster `predict_proba()` across all 7 real atlases with `0` label diffs):** Replaces the Python per-cluster query loop and `_subball_cover` branch-and-bound in `_native/_core.py` (`-230` lines) with one persistent per-partition C++20 `GroupedIndex` (`csrc/grouped.hpp`) using cluster-outer active-query compaction and exact per-subball triangle-inequality pruning (`margin = 0` [`1e-12` tie guard] for `predict()`, exact IEEE-754 float64 half-ULP for `predict_proba()`). Paired 4-core CPU AB/BA warm `predict()`/`predict_proba()` speedups: `Hydra 22k` **`3.48× / 1.49×`** (`0.521 -> 0.149 s`), `PBMC 3k` **`3.25× / 3.04×`** (`29.0 -> 8.9 ms`), `Human lung` **`3.20× / 1.23×`** (`0.910 -> 0.284 s`), `Heart 60k` (`K = 54`) **`2.77× / 1.48×`** (`2.897 -> 1.045 s`), `Immune 33k` **`2.42× / 1.27×`** (`0.953 -> 0.394 s`), `Fashion-MNIST 70k` **`1.76× / 1.05×`** (`1.283 -> 0.728 s`), and `MNIST 70k` **`1.56× / 1.10×`** (`1.629 -> 1.042 s`), with **`0 / 113,181` label diffs**, **`<= 8.7e-20` probability diff**, **`<= 2.22e-15` novelty diff**, **`0 / 26` Open-17 + README-9 `fit()` label diffs**, `1t == 4t == 8t` bit-exact determinism, and `0` new sensitive constants (`9` unchanged).
+- **`numpy 2.6` compatibility:** Replaces the lone `np.append` call in `src/fissure/_parts.py:191` with `np.concatenate` (`0` `np.append` hits remaining across `src/` and `tests/`, passing `-W error::FutureWarning`).
+- **Honest tradeoff:** On synthetic 50D isotropic disconnected Gaussian clouds (`tr.py` `K = 10/40`), `200k × 40` `predict()` runs `1.05×` faster (`20.12 -> 19.19 s`), while smaller `20k × 10` (`0.275 -> 0.300 s`) and `50k × 40` (`2.33 -> 2.62 s`) sit at `0.89–0.92×` because single-pass panel packing carries less spatial skip than `nearest.hpp`'s 16D PCA balls when isotropic spheres overlap tightly; see [CHANGELOG.md](CHANGELOG.md).
+
 ### What's new in v0.23.0
 
 - **Two unified, zero-tuning geometric laws (zero new sensitive constants, zero regressions across all 26 real atlases and all 5 null classes):**

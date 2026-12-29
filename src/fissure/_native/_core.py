@@ -1187,48 +1187,10 @@ class Fissure:
         tol = top * float(np.finfo(np.float64).eps) * float(max(m, d))
         return float(max(1, int(np.sum(ev > tol))))
 
-    def _subball_cover(self, Xg):
-        """Exact deterministic multi-ball cover of cluster sites (zero approximation; tightens triangle-inequality d_min)."""
-        m = len(Xg)
-        if m <= 1:
-            return Xg[:1].copy(), np.zeros(1, dtype=np.float64)
-        # At most 8 farthest-point seeds (deterministic from point farthest from cluster mean);
-        # every site attaches to its nearest seed and each sub-ball gets its exact max radius.
-        b_max = min(8, max(1, m // 16))
-        if b_max == 1:
-            mu = Xg.mean(axis=0, keepdims=True)
-            rad = float(np.sqrt(np.max(np.einsum("ij,ij->i", Xg - mu, Xg - mu))))
-            return mu, np.array([rad], dtype=np.float64)
-        mu0 = Xg.mean(axis=0)
-        d0 = np.einsum("ij,ij->i", Xg - mu0[None, :], Xg - mu0[None, :])
-        seeds = [int(np.argmax(d0))]
-        min_d2 = np.einsum("ij,ij->i", Xg - Xg[seeds[0]][None, :], Xg - Xg[seeds[0]][None, :])
-        owner = np.zeros(m, dtype=np.int32)
-        for b in range(1, b_max):
-            nxt = int(np.argmax(min_d2))
-            if not (min_d2[nxt] > 0.0):
-                break
-            seeds.append(nxt)
-            dn = np.einsum("ij,ij->i", Xg - Xg[nxt][None, :], Xg - Xg[nxt][None, :])
-            closer = dn < min_d2
-            owner[closer] = b
-            min_d2[closer] = dn[closer]
-        nb = len(seeds)
-        centers = np.empty((nb, Xg.shape[1]), dtype=np.float64)
-        rads = np.zeros(nb, dtype=np.float64)
-        for b in range(nb):
-            sub = Xg[owner == b]
-            c = sub.mean(axis=0)
-            centers[b] = c
-            dif = sub - c[None, :]
-            rads[b] = float(np.sqrt(np.max(np.einsum("ij,ij->i", dif, dif))))
-        return centers, rads
-
     def _partition_state(self, sites, target, width_out):
-        """Stateless per-partition within-cluster local-shell scales & exact triangle-inequality envelopes.
+        """Stateless per-partition within-cluster local-shell scales + cached C++20 GroupedIndex.
 
-        Never mutates self._rho_ref or self._tau2_ref; works identically for default leaf labels,
-        disconnected component routing, and any hierarchical cut(k) partition.
+        Never mutates self._rho_ref or self._tau2_ref; bounded to <= 2 entries and stripped by __getstate__.
         """
         cache = self.__dict__.get("_part_cache")
         if cache is None:
@@ -1242,58 +1204,32 @@ class Fissure:
         n_ref = len(X_ref)
         order = np.argsort(target, kind="mergesort")
         counts = np.bincount(target, minlength=width_out)
-        starts = np.empty(width_out + 1, dtype=np.int64)
-        starts[0] = 0
+        starts = np.zeros(width_out + 1, dtype=np.int64)
         np.cumsum(counts, out=starts[1:])
-        idx_by_g = [order[starts[g]:starts[g + 1]] for g in range(width_out)]
-        dim_x = X_ref.shape[1]
-
         rho_in = np.zeros(n_ref, dtype=np.float64)
         tau2_in = np.zeros(n_ref, dtype=np.float64)
         seff_in = np.zeros(n_ref, dtype=np.float64)
-        ball_c = []
-        ball_r = []
-        ball_g = []
-        c_g = np.ones(width_out, dtype=np.float64)
-        k_by_g = np.zeros(width_out, dtype=np.int32)
-        cmax_g = np.zeros(width_out, dtype=np.float64)
-        rmax_g = np.zeros(width_out, dtype=np.float64)
-        smax_g = np.zeros(width_out, dtype=np.float64)
-        pop_mask = np.zeros(width_out, dtype=bool)
-        sub_sources = {}
-
+        c_g = np.zeros(width_out, dtype=np.float64)
         tiny = float(np.finfo(np.float64).eps)
         d1_other = None
-
         for g in range(width_out):
-            idx_g = idx_by_g[g]
+            idx_g = order[starts[g] : starts[g + 1]]
             m_g = len(idx_g)
             if m_g == 0:
                 continue
-            pop_mask[g] = True
             k_g = min(self._k_ref, m_g)
-            k_by_g[g] = k_g
             Xg = np.ascontiguousarray(X_ref[idx_g], dtype=np.float64)
-            bc, br = self._subball_cover(Xg)
-            ball_c.append(bc)
-            ball_r.append(br)
-            ball_g.append(np.full(len(br), g, dtype=np.int32))
             d_eff = self._intrinsic_dim(Xg)
             cg = float((0.5 * (k_g + 1)) ** (2.0 / d_eff) - 1.0) if m_g > 1 else 1.0
             c_g[g] = cg
-            cmax_g[g] = float(np.max(self._counts_ref[idx_g]))
-
             if m_g >= 2:
                 k_int = min(self._k_ref, m_g - 1)
                 sub = _native.Source(Xg)
-                sub_sources[g] = sub
                 _, d_self = query(sub, sub, k_int)
                 rg_i, tg_i = shell(d_self)
                 rho_in[idx_g] = rg_i
                 tau2_in[idx_g] = tg_i
-                se_i = np.maximum(tg_i, cg * (rg_i * rg_i))
-                se_i = np.maximum(se_i, tiny)
-                seff_in[idx_g] = se_i
+                seff_in[idx_g] = np.maximum(np.maximum(tg_i, cg * (rg_i * rg_i)), tiny)
             else:
                 if d1_other is None:
                     if n_ref >= 2:
@@ -1306,34 +1242,10 @@ class Fissure:
                 rho_in[i0] = r0
                 tau2_in[i0] = max(r0 * r0, tiny)
                 seff_in[i0] = max(r0 * r0, tiny)
-                sub_sources[g] = _native.Source(Xg)
-            rmax_g[g] = float(np.max(rho_in[idx_g]))
-            smax_g[g] = float(np.max(seff_in[idx_g]))
-
         ref_e = rho_in * rho_in + tau2_in
-        bc_all = np.vstack(ball_c) if ball_c else np.zeros((0, dim_x), dtype=np.float64)
-        br_all = np.concatenate(ball_r) if ball_r else np.zeros(0, dtype=np.float64)
-        bg_all = np.concatenate(ball_g) if ball_g else np.zeros(0, dtype=np.int32)
-        bn2_all = np.einsum("ij,ij->i", bc_all, bc_all)[None, :]
-        out = {
-            "sites": sites,
-            "idx_by_g": idx_by_g,
-            "sub_sources": sub_sources,
-            "rho_in": rho_in,
-            "tau2_in": tau2_in,
-            "seff_in": seff_in,
-            "ref_e": ref_e,
-            "bc_all": bc_all,
-            "bn2_all": bn2_all,
-            "br_all": br_all,
-            "bg_all": bg_all,
-            "c_g": c_g,
-            "k_by_g": k_by_g,
-            "cmax_g": cmax_g,
-            "rmax_g": rmax_g,
-            "smax_g": smax_g,
-            "pop_mask": pop_mask,
-        }
+        labels_i32 = np.ascontiguousarray(target, dtype=np.int32)
+        gidx = _native.GroupedIndex(sites, labels_i32, width_out, self._counts_ref, rho_in, seff_in, ref_e, c_g)
+        out = {"sites": sites, "gidx": gidx}
         if len(cache) >= 2:
             keep = {k: v for k, v in cache.items() if v[0] is self._labels_ref}
             cache.clear()
@@ -1341,8 +1253,8 @@ class Fissure:
         cache[key] = (target, out)
         return out
 
-    def _vote(self, raw, labels_ref=None, n_classes=None, *, need_novelty=True, state=None, exact_all=False):
-        """Unified continuous within-cluster local-shell affinity & novelty with exact branch-and-bound."""
+    def _vote(self, raw, labels_ref=None, n_classes=None, *, need_proba=True, need_novelty=True, state=None, exact_all=False):
+        """Unified continuous within-cluster local-shell affinity & novelty via cached C++20 GroupedIndex."""
         if raw.shape[1] == 0:
             nov = np.zeros(len(raw), np.float64) if need_novelty else None
             return np.ones((len(raw), 1), np.float32), nov
@@ -1361,7 +1273,6 @@ class Fissure:
         width_out = self.n_clusters_ if n_classes is None else n_classes
         ids_glob, dist_glob = query(sites, points, self._k_ref)
         rho, width = shell(dist_glob)
-        rho2 = rho * rho
 
         if width_out <= 1 or n_q == 0:
             probs = np.ones((n_q, max(1, width_out)), dtype=np.float32)
@@ -1374,145 +1285,33 @@ class Fissure:
         if state is None:
             state = self._partition_state(sites, target, width_out)
 
-        rho_in = state["rho_in"]
-        seff_in = state["seff_in"]
-        ref_e = state["ref_e"]
-        idx_by_g = state["idx_by_g"]
-        sub_sources = state["sub_sources"]
-        c_g = state["c_g"]
-        k_by_g = state["k_by_g"]
-        pop_mask = state["pop_mask"]
-        tiny = float(np.finfo(np.float64).eps)
+        return state["gidx"].vote(
+            sites, points, self._k_ref, ids_glob, dist_glob, rho, width,
+            need_proba=(need_proba or need_novelty), need_novelty=need_novelty,
+        )
 
-        def _eval_group_rows(g, rows, g_ids, g_dist):
-            d2 = g_dist * g_dist
-            r_q = rho[rows]
-            r_q2 = rho2[rows]
-            w_eff = np.maximum(np.maximum(width[rows], c_g[g] * r_q2), tiny)
-            f2 = rho_in[g_ids] ** 2
-            s2 = seff_in[g_ids]
-            sc = np.log(self._counts_ref[g_ids]) - 0.5 * (
-                (d2 - r_q2[:, None]) / w_eff[:, None] + np.maximum(0.0, d2 - f2) / s2
-            )
-            with np.errstate(divide="ignore", invalid="ignore"):
-                log_r2 = np.where(
-                    g_dist > 0.0,
-                    np.where(r_q[:, None] > 0.0, 2.0 * np.log(r_q[:, None] / g_dist), -np.inf),
-                    0.0,
-                )
-            lw = sc + log_r2
-            m_lw = lw.max(axis=1)
-            fin = np.isfinite(m_lw)
-            log_wg = np.full(len(rows), -np.inf, dtype=np.float64)
-            if np.any(fin):
-                log_wg[fin] = m_lw[fin] + np.log(np.exp(lw[fin] - m_lw[fin, None]).sum(axis=1))
-            nu_g = np.sqrt(d2.sum(axis=1) / ref_e[g_ids].sum(axis=1)) if need_novelty else None
-            return log_wg, nu_g
-
-        q_norm2 = np.einsum("ij,ij->i", x, x)[:, None]
-        bc_all = state["bc_all"]
-        d_min = np.full((n_q, width_out), np.inf, dtype=np.float64)
-        if len(bc_all):
-            b_d = np.sqrt(np.maximum(0.0, q_norm2 + state["bn2_all"] - 2.0 * (x @ bc_all.T)))
-            b_lb = np.maximum(0.0, b_d - state["br_all"][None, :])
-            np.minimum.at(d_min, (slice(None), state["bg_all"]), b_lb)
-        d_min2 = d_min * d_min
-        w_eff_all = np.maximum(np.maximum(width[:, None], rho2[:, None] * c_g[None, :]), tiny)
-        loc_min = np.maximum(0.0, d_min2 - rho2[:, None]) / w_eff_all
-        ref_min = np.maximum(0.0, d_min2 - (state["rmax_g"][None, :] ** 2)) / np.maximum(state["smax_g"][None, :], tiny)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            log_r2_max = np.where(
-                d_min > rho[:, None],
-                np.where(rho[:, None] > 0.0, 2.0 * np.log(rho[:, None] / d_min), -np.inf),
-                0.0,
-            )
-            log_kc = np.where(pop_mask, np.log(np.maximum(1.0, k_by_g * state["cmax_g"])), -np.inf)
-        U = log_kc[None, :] - 0.5 * (loc_min + ref_min) + log_r2_max
-        U[:, ~pop_mask] = -np.inf
-
-        log_W = np.full((n_q, width_out), -np.inf, dtype=np.float64)
-        nu_mat = np.zeros((n_q, width_out), dtype=np.float64) if need_novelty else None
-        L_star = np.full(n_q, -np.inf, dtype=np.float64)
-        done = np.zeros((n_q, width_out), dtype=bool)
-        t_glob = target[ids_glob]
-
-        for g in range(width_out):
-            if not pop_mask[g]:
-                continue
-            if k_by_g[g] == self._k_ref:
-                pure_r = np.flatnonzero((t_glob == g).all(axis=1))
-                if len(pure_r):
-                    lw_p, nu_p = _eval_group_rows(g, pure_r, ids_glob[pure_r], dist_glob[pure_r])
-                    log_W[pure_r, g] = lw_p
-                    if need_novelty:
-                        nu_mat[pure_r, g] = nu_p
-                    done[pure_r, g] = True
-                    np.maximum.at(L_star, pure_r, lw_p)
-
-        # Harvest exact subset lower bound on L_star from every site already fetched in ids_glob
-        d2_gl = dist_glob * dist_glob
-        f2_gl = rho_in[ids_glob] ** 2
-        s2_gl = seff_in[ids_glob]
-        w_gl = np.maximum(np.maximum(width[:, None], rho2[:, None] * c_g[t_glob]), tiny)
-        sc_gl = np.log(self._counts_ref[ids_glob]) - 0.5 * ((d2_gl - rho2[:, None]) / w_gl + np.maximum(0.0, d2_gl - f2_gl) / s2_gl)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            lr_gl = np.where(dist_glob > 0.0, np.where(rho[:, None] > 0.0, 2.0 * np.log(rho[:, None] / dist_glob), -np.inf), 0.0)
-        L_star = np.maximum(L_star, (sc_gl + lr_gl).max(axis=1))
-        g0 = t_glob[:, 0]
-        for g in np.unique(g0):
-            r_need = np.flatnonzero((g0 == g) & (~done[:, g]))
-            if not len(r_need):
-                continue
-            idx_g = idx_by_g[g]
-            li, ld = query(sub_sources[g], _native.Source(np.ascontiguousarray(x[r_need], dtype=np.float64)), int(k_by_g[g]))
-            lw_g, nu_g = _eval_group_rows(g, r_need, idx_g[li], ld)
-            log_W[r_need, g] = lw_g
-            if need_novelty:
-                nu_mat[r_need, g] = nu_g
-            done[r_need, g] = True
-            L_star[r_need] = np.maximum(L_star[r_need], lw_g)
-
-        margin = np.inf if exact_all else (math.log(max(1, width_out)) - math.log(0.5 * tiny))
-        for g in range(width_out):
-            if not pop_mask[g]:
-                continue
-            if exact_all:
-                r_need = np.flatnonzero(~done[:, g])
-            else:
-                r_need = np.flatnonzero((~done[:, g]) & (U[:, g] >= L_star - margin))
-            if not len(r_need):
-                continue
-            idx_g = idx_by_g[g]
-            li, ld = query(sub_sources[g], _native.Source(np.ascontiguousarray(x[r_need], dtype=np.float64)), int(k_by_g[g]))
-            lw_g, nu_g = _eval_group_rows(g, r_need, idx_g[li], ld)
-            log_W[r_need, g] = lw_g
-            if need_novelty:
-                nu_mat[r_need, g] = nu_g
-            done[r_need, g] = True
-            L_star[r_need] = np.maximum(L_star[r_need], lw_g)
-
-        row_max = log_W.max(axis=1, keepdims=True)
-        W = np.exp(log_W - row_max)
-        probs = W / W.sum(axis=1, keepdims=True)
-        if not need_novelty:
-            return probs.astype(np.float32), None
-        novelty = (probs * nu_mat).sum(axis=1)
-        return probs.astype(np.float32), novelty
-
-    def _vote_raw(self, raw, *, labels_ref=None, n_classes=None, fine_map=None, fine_n_classes=None, need_novelty=True, state=None):
+    def _vote_raw(self, raw, *, labels_ref=None, n_classes=None, fine_map=None, fine_n_classes=None, need_proba=True, need_novelty=True, state=None):
         """Evaluate unified within-cluster votes on a raw float64 tile, composing disconnected components."""
         if self._children is None:
-            return self._vote(raw, labels_ref=labels_ref, n_classes=n_classes, need_novelty=need_novelty, state=state)
+            return self._vote(raw, labels_ref=labels_ref, n_classes=n_classes, need_proba=need_proba, need_novelty=need_novelty, state=state)
+        use_fine = fine_map is not None
+        all_single = (not use_fine) and all(
+            child._children is None and child.n_clusters_ == 1 for child in self._children
+        )
         p_comp, _ = self._vote(
             raw,
             labels_ref=self._cc_labels_ref,
             n_classes=len(self._children),
+            need_proba=(True if not all_single else (need_proba or need_novelty)),
             need_novelty=False,
         )
-        use_fine = fine_map is not None
         width_out = fine_n_classes if use_fine else self.n_clusters_
         probs = np.zeros((len(raw), width_out), dtype=np.float64)
         novelty = np.zeros(len(raw), dtype=np.float64) if need_novelty else None
+        if all_single and not need_novelty:
+            for ci, dest in enumerate(self._cc_leaf_maps):
+                probs[:, dest[0]] += p_comp[:, ci]
+            return probs.astype(np.float32), None
         for ci, child in enumerate(self._children):
             wc = p_comp[:, ci]
             active = np.flatnonzero(wc > 0.0)
@@ -1538,9 +1337,24 @@ class Fissure:
                 dest = fine_map[self._cc_cand_maps[ci]]
                 np.add.at(probs, (active[:, None], dest[None, :]), wc[active, None] * p_sub)
             else:
-                p_sub, nov_sub = child._vote_raw(raw[active], need_novelty=need_novelty)
                 dest = self._cc_leaf_maps[ci]
-                probs[active[:, None], dest[None, :]] += wc[active, None] * p_sub
+                if (not need_proba) and (not need_novelty):
+                    pure_m = wc[active] == 1.0
+                    if pure_m.all():
+                        p_sub, nov_sub = child._vote_raw(raw[active], need_proba=False, need_novelty=False)
+                        probs[active[:, None], dest[None, :]] += p_sub
+                    else:
+                        if pure_m.any():
+                            ap = active[pure_m]
+                            pp, _ = child._vote_raw(raw[ap], need_proba=False, need_novelty=False)
+                            probs[ap[:, None], dest[None, :]] += pp
+                        am = active[~pure_m]
+                        pm, _ = child._vote_raw(raw[am], need_proba=True, need_novelty=False)
+                        probs[am[:, None], dest[None, :]] += wc[am, None] * pm
+                    nov_sub = None
+                else:
+                    p_sub, nov_sub = child._vote_raw(raw[active], need_proba=True, need_novelty=need_novelty)
+                    probs[active[:, None], dest[None, :]] += wc[active, None] * p_sub
             if need_novelty:
                 novelty[active] += wc[active] * nov_sub
         row_sum = probs.sum(axis=1, keepdims=True)
@@ -1579,6 +1393,7 @@ class Fissure:
                 n_classes=width_out,
                 fine_map=fine_map,
                 fine_n_classes=fine_n_classes,
+                need_proba=(probabilities or need_novelty),
                 need_novelty=need_novelty,
                 state=state,
             )

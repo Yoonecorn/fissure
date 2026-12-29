@@ -188,7 +188,7 @@ def grain(own, others):
     for (count, centre, error), but in others:
         gap = centre - own.centre
         far = np.maximum(0.0, np.einsum("ij,ij->i", gap, gap) - error - own.error)
-        apart, weight = np.append(apart, np.delete(far, but)), np.append(weight, np.delete(count, but))
+        apart, weight = np.concatenate((apart, np.delete(far, but))), np.concatenate((weight, np.delete(count, but)))
     if not len(apart):
         return None
     order = np.argsort(apart, kind="stable")
