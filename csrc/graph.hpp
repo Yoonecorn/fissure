@@ -675,22 +675,24 @@ inline void build_contacts(const Source& sites, const double* spread, const u16*
     start[i + 1] = start[i] + sizes[i];
   }
   Buffer<double> excess(start[n]), first(n), last(n), middle(n), slack(n);
+  const i64 check = std::min(stride, std::min(n - 1, columns + 1));
   std::atomic<bool> ties{false};
   parallel_for(n, 512, threads, [&](i64 a, i64 b, int) {
     Gauge gauge(sites, sites);
-    std::vector<double> d2(static_cast<std::size_t>(columns)), x(static_cast<std::size_t>(d));
+    std::vector<double> d2(static_cast<std::size_t>(check)), x(static_cast<std::size_t>(d));
     for (i64 i = a; i < b; ++i) {
       load_normalized(sites, i, x.data());
-      if (saved) std::copy_n(saved + i * stride, columns, d2.data());
+      const i64 m = sizes[i];
+      const i64 need = std::min(check, m + 1);
+      if (saved) std::copy_n(saved + i * stride, need, d2.data());
       else {
         gauge.stand(i);
-        for (i64 t = 0; t < columns; ++t) {
+        for (i64 t = 0; t < need; ++t) {
           const i64 j = idx[i * stride + t];
-          if (t + 8 < columns) gauge.expect(idx[i * stride + t + 8]);
+          if (t + 8 < need) gauge.expect(idx[i * stride + t + 8]);
           d2[static_cast<std::size_t>(t)] = gauge(j) + (spread ? spread[i] + spread[j] : 0.0) + (tau ? std::abs(tau[i] - tau[j]) : 0.0);
         }
       }
-      const i64 m = sizes[i];
       first[i] = d2[0];
       last[i] = d2[static_cast<std::size_t>(m - 1)];
       for (i64 t = 0; t < m; ++t) excess[start[i] + t] = d2[static_cast<std::size_t>(t)] - d2[0];
@@ -698,7 +700,7 @@ inline void build_contacts(const Source& sites, const double* spread, const u16*
       // Forward error of a direct difference of two centred rows.
       const double root = std::sqrt(std::max(last[i], 0.0));
       slack[i] = static_cast<double>(d + 4) * kEps * (2.0 * root * (2.0 * std::sqrt(squared_norm(x.data(), d)) + root) + last[i]);
-      for (i64 t = 1; t < columns; ++t) {
+      for (i64 t = 1; t < need; ++t) {
         if (d2[static_cast<std::size_t>(t)] - d2[static_cast<std::size_t>(t - 1)] <= slack[i]) ties.store(true, std::memory_order_relaxed);
       }
     }

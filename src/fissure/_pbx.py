@@ -551,7 +551,10 @@ class PbxReader:
             a.var["svg_category"] = (
                 (self._checked_categories(svg["category"], cats, "gene/svg"), pd.Categorical.from_codes(svg["category"], cats))[1] if cats else pd.Categorical(svg["category"])
             )
-        a.uns["pbx"] = {k: v for k, v in self.meta.items() if isinstance(v, (str, int, float))}
+        pbx_uns = {k: v for k, v in self.meta.items() if isinstance(v, (str, int, float))}
+        pbx_uns["file_id"] = self.file_id
+        pbx_uns["shared_latent_id"] = self.shared_latent_id
+        a.uns["pbx"] = pbx_uns
         return a
 
 
@@ -570,12 +573,15 @@ def read_pbx(
             try:
                 if hasattr(pb, "to_anndata"):
                     ad = pb.to_anndata()
-                    if "pbx" not in ad.uns:
+                    if "pbx" not in ad.uns or not isinstance(ad.uns.get("pbx"), dict):
                         meta = ad.uns.get("panbiota")
                         ad.uns["pbx"] = {
                             k: v for k, v in (meta.items() if isinstance(meta, dict) else ())
                             if isinstance(v, (str, int, float))
                         }
+                    fid, sid = read_pbx_identity(source)
+                    ad.uns["pbx"]["file_id"] = fid
+                    ad.uns["pbx"]["shared_latent_id"] = sid
                     return ad
             except PbxError:
                 raise

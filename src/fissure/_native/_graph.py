@@ -53,14 +53,15 @@ def contacts(sites, count, dimension, spread=None, *, shell=True):
         population, state = np.empty(n, np.int64), np.empty(n, np.int64)
         _native.call("fissure_balance", idx, radii, n, room, pilot, float(dimension), width, population, inverse, state)
         columns = math.ceil(width.max())
+        probe = min(n - 1, columns + 1)
         frozen = _prediction_width(float(dilation[0]), n, pilot, dimension) if shell else 0
-        if max(columns, frozen) <= room:
-            if has_clock and (valid < columns).any():
-                _native.call("fissure_reorder", sites.ref, spread, room, pilot, idx, radii, saved, clock_tau, columns, valid, 0)
+        if max(probe, frozen) <= room:
+            if has_clock and (valid < probe).any():
+                _native.call("fissure_reorder", sites.ref, spread, room, pilot, idx, radii, saved, clock_tau, probe, valid, 0)
             del radii
             break
         del radii
-        room = max(columns, frozen)
+        room = max(probe, frozen)
     if not shell:
         return _native.Contacts(sites, spread, count, idx, columns, width, population, inverse, state, saved, clock_tau if has_clock else None), 0, None, None
     rho, tau = np.empty(n), np.empty(n)

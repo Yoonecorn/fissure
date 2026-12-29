@@ -1200,6 +1200,28 @@ def _unimodal_sweep_py(x, owner, z, group, forest):
         d2 = x_sq - 2.0 * (x_norm @ mid) + float(np.dot(mid, mid))
         m_ij = (row_blk == bi) | (row_blk == bj)
         r2_ij = float(np.mean(d2[m_ij]))
+        if i_core or j_core:
+            b_hub, b_spk = (bi, bj) if i_core else (bj, bi)
+            u_out = -u if i_core else u
+            m_h = row_blk == b_hub
+            m_s = row_blk == b_spk
+            nh, ns = int(np.sum(m_h)), int(np.sum(m_s))
+            is_tail = False
+            if nh >= 2 and ns >= 3:
+                dt_h = (x_norm[m_h] - mu[b_hub]) @ u_out
+                dt_s = (x_norm[m_s] - mu[b_spk]) @ u_out
+                sh2 = float(np.dot(dt_h, dt_h))
+                ss2 = float(np.dot(dt_s, dt_s))
+                if sh2 > 0.0 and ss2 > 0.0:
+                    va = sh2 / nh
+                    vb = ss2 / ns
+                    ss3 = float(np.sum(dt_s ** 3))
+                    is_tail = (ss3 > 0.0) and (vb > va)
+            if not is_tail:
+                i_core = False
+                j_core = False
+                if ray_bump.get(bi, 1.0) > 0.0 or ray_bump.get(bj, 1.0) > 0.0:
+                    continue
         m_other = int(np.sum((~m_ij) & (d2 <= r2_ij)))
         if m_other < min(int(cnt[bi]), int(cnt[bj])):
             continue

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-__version__ = "0.23.4"
+__version__ = "0.24.0"
 
 
 def _use_native() -> bool:

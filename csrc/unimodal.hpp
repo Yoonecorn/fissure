@@ -674,12 +674,12 @@ inline void unimodal_pairs(
     const i32 bj = pair_b[p];
     if (bi < 0 || bi >= n_blocks || bj < 0 || bj >= n_blocks) continue;
     if (cnt[static_cast<std::size_t>(bi)] <= 0 || cnt[static_cast<std::size_t>(bj)] <= 0) continue;
-    const bool i_core = (cnt[static_cast<std::size_t>(bi)] > cnt[static_cast<std::size_t>(bj)]) &&
-                        (ray_d2[static_cast<std::size_t>(bi)] <= rms2[static_cast<std::size_t>(bi)]) &&
-                        (deg_uni[static_cast<std::size_t>(bi)] >= 2);
-    const bool j_core = (cnt[static_cast<std::size_t>(bj)] > cnt[static_cast<std::size_t>(bi)]) &&
-                        (ray_d2[static_cast<std::size_t>(bj)] <= rms2[static_cast<std::size_t>(bj)]) &&
-                        (deg_uni[static_cast<std::size_t>(bj)] >= 2);
+    bool i_core = (cnt[static_cast<std::size_t>(bi)] > cnt[static_cast<std::size_t>(bj)]) &&
+                  (ray_d2[static_cast<std::size_t>(bi)] <= rms2[static_cast<std::size_t>(bi)]) &&
+                  (deg_uni[static_cast<std::size_t>(bi)] >= 2);
+    bool j_core = (cnt[static_cast<std::size_t>(bj)] > cnt[static_cast<std::size_t>(bi)]) &&
+                  (ray_d2[static_cast<std::size_t>(bj)] <= rms2[static_cast<std::size_t>(bj)]) &&
+                  (deg_uni[static_cast<std::size_t>(bj)] >= 2);
     if (!i_core && ray_bump[static_cast<std::size_t>(bi)] > 0.0) continue;
     if (!j_core && ray_bump[static_cast<std::size_t>(bj)] > 0.0) continue;
 
@@ -732,6 +732,69 @@ inline void unimodal_pairs(
     });
     if (nij <= 0) continue;
     const double r2_ij = r2_sum / static_cast<double>(nij);
+    // Zero-constant 1D radial spoke-tail law along u_out = (mu_spoke - mu_hub) / ||...||:
+    // U1d's directional hub-spoke bypass applies only when the spoke is a genuine outward-decaying
+    // heavy-tail ray (positive 3rd central moment AND larger 1D radial variance than the hub),
+    // never when the spoke is a symmetric/rounded biological branch sharing a differentiation axis.
+    if (i_core || j_core) {
+      const i32 b_hub = i_core ? bi : bj;
+      const i32 b_spk = i_core ? bj : bi;
+      const double* m_h = mu.data() + static_cast<std::size_t>(b_hub) * sd;
+      const double* m_s = mu.data() + static_cast<std::size_t>(b_spk) * sd;
+      const double sgn = i_core ? -1.0 : 1.0;
+      double sh2 = 0.0, ss2 = 0.0, ss3 = 0.0;
+      i64 nh = 0, ns = 0;
+      visit_windows(s, store, retire_mapped, [&](const Source& win, i64 first) {
+        const i64 n_ch = (win.n + chunk - 1) / chunk;
+        std::vector<double> ch_h2(static_cast<std::size_t>(n_ch), 0.0);
+        std::vector<double> ch_s2(static_cast<std::size_t>(n_ch), 0.0);
+        std::vector<double> ch_s3(static_cast<std::size_t>(n_ch), 0.0);
+        std::vector<i64> ch_nh(static_cast<std::size_t>(n_ch), 0);
+        std::vector<i64> ch_ns(static_cast<std::size_t>(n_ch), 0);
+        Pool::instance().run(n_ch, threads, [&](i64 c, int) {
+          const i64 a = c * chunk, e = std::min(win.n, a + chunk);
+          std::vector<double> row(sd);
+          double lh2 = 0.0, ls2 = 0.0, ls3 = 0.0;
+          i64 lnh = 0, lns = 0;
+          for (i64 ii = a; ii < e; ++ii) {
+            const i32 b = blk_of_site[owner_at(first + ii)];
+            if (b != b_hub && b != b_spk) continue;
+            load_normalized(win, ii, row.data());
+            const double* mc = (b == b_hub) ? m_h : m_s;
+            double dt = 0.0;
+            for (i64 h = 0; h < d; ++h) {
+              dt += (row[static_cast<std::size_t>(h)] - mc[static_cast<std::size_t>(h)]) *
+                    (sgn * u_vec[static_cast<std::size_t>(h)]);
+            }
+            if (b == b_hub) { lh2 += dt * dt; ++lnh; }
+            else { ls2 += dt * dt; ls3 += dt * dt * dt; ++lns; }
+          }
+          ch_h2[static_cast<std::size_t>(c)] = lh2;
+          ch_s2[static_cast<std::size_t>(c)] = ls2;
+          ch_s3[static_cast<std::size_t>(c)] = ls3;
+          ch_nh[static_cast<std::size_t>(c)] = lnh;
+          ch_ns[static_cast<std::size_t>(c)] = lns;
+        });
+        for (i64 c = 0; c < n_ch; ++c) {
+          sh2 += ch_h2[static_cast<std::size_t>(c)];
+          ss2 += ch_s2[static_cast<std::size_t>(c)];
+          ss3 += ch_s3[static_cast<std::size_t>(c)];
+          nh += ch_nh[static_cast<std::size_t>(c)];
+          ns += ch_ns[static_cast<std::size_t>(c)];
+        }
+      });
+      bool is_tail = false;
+      if (nh >= 2 && ns >= 3 && sh2 > 0.0 && ss2 > 0.0) {
+        const double va = sh2 / static_cast<double>(nh);
+        const double vb = ss2 / static_cast<double>(ns);
+        is_tail = (ss3 > 0.0) && (vb > va);
+      }
+      if (!is_tail) {
+        i_core = false;
+        j_core = false;
+        if (ray_bump[static_cast<std::size_t>(bi)] > 0.0 || ray_bump[static_cast<std::size_t>(bj)] > 0.0) continue;
+      }
+    }
 
     // Pass 3b: count m_other and gather ball projections.
     // In-memory when n <= mem_cap; sub-tiled (<= 65,536 rows/tile) ExternalProjSort otherwise!

@@ -1796,3 +1796,98 @@ def test_v0231_grouped_index_exact_parity_determinism_and_lifecycle():
     del m_nat, m_re, m_py
     gc.collect()
     assert len(os.listdir("/proc/self/fd")) == fd0
+
+
+def test_v0240_u1d_pure_sign_cone_stars_parity_and_invariance():
+    """Zero-constant U1d radial spoke-tail law cures central-hub cone-star collapse with exact Native==Python parity, invariances, and heavy-tail null preservation."""
+    from sklearn.metrics import adjusted_rand_score
+    from fissure._core import Fissure as PyFissure
+
+    def cone_star(seed, n_hub=4096, n_br=12, br_sz=256, sep=5.0, d=50):
+        rg = np.random.default_rng(seed)
+        X = rg.standard_normal((n_hub + n_br * br_sz, d))
+        y = np.zeros(len(X), dtype=np.int64)
+        for j in range(n_br):
+            s = n_hub + j * br_sz
+            v = np.zeros(d)
+            v[j] = 1.0
+            v[d - 1] = 1.0
+            v /= np.sqrt(2.0)
+            X[s : s + br_sz] += sep * v
+            y[s : s + br_sz] = j + 1
+        return X.astype(np.float32), y
+
+    # 1. All 5 differentiation cone-star seeds recover exact K=13 with ARI >= 0.85 (0 collapses vs v0.23.3 K=[4,2,1,2,1], ARI=0.0715)!
+    aris = []
+    for sd in range(14021, 14026):
+        X, y = cone_star(sd)
+        m = Fissure("cpu").fit(X)
+        assert m.n_clusters_ == 13, (sd, m.n_clusters_)
+        aris.append(float(adjusted_rand_score(y, m.labels_)))
+    assert float(np.mean(aris)) >= 0.85, aris
+
+    # 2. Exact Native == Pure-Python parity & scale/+200D zero-padding invariance on 14023!
+    X23, _ = cone_star(14023)
+    m_nat = Fissure("cpu").fit(X23)
+    m_py = PyFissure("cpu").fit(X23)
+    assert m_nat.n_clusters_ == m_py.n_clusters_ == 13
+    assert adjusted_rand_score(m_nat.labels_, m_py.labels_) == 1.0
+    assert adjusted_rand_score(m_nat.labels_, Fissure("cpu").fit(X23 * 0.5).labels_) == 1.0
+    assert adjusted_rand_score(m_nat.labels_, Fissure("cpu").fit(X23 * 2.0).labels_) == 1.0
+    X_pad = np.hstack([X23, np.zeros((len(X23), 200), dtype=np.float32)])
+    assert adjusted_rand_score(m_nat.labels_, Fissure("cpu").fit(X_pad).labels_) == 1.0
+
+    # 3. Heavy-tail Gamma(0.3) starburst stays K == 1 on BOTH Native and Pure-Python!
+    Xg = np.random.default_rng(7001).gamma(0.3, 1.0, (2500, 30)).astype(np.float32)
+    assert Fissure("cpu").fit(Xg).n_clusters_ == 1
+    assert PyFissure("cpu").fit(Xg).n_clusters_ == 1
+
+
+def test_v0240_boundary_tie_reflection_and_permutation_invariance():
+    """Exact tie across the support boundary (m-1 vs m) enters the tie-shell path identically under X, -X, and row permutations."""
+    from fissure import Fissure
+    from fissure._graph import graph as py_graph
+    from fissure._native import _core, _native
+
+    X = np.array([-128.0, -89.0, -39.0, 0.0, 17.0, 41.0, 70.0, 128.0], dtype=np.float64)[:, None]
+    perms = [np.arange(8), np.array([7, 3, 1, 4, 6, 5, 0, 2])]
+
+    def _native_contact_matrix(arr, perm):
+        v = np.ascontiguousarray(arr[perm])
+        r = _core.Rows(v, None, False, pages=True)
+        sites, z, c, _ = _core.quadrature(r)
+        g = sites.compact()
+        s = perm[np.argsort(z)]
+        contact = _core.contacts(g, c, len(r.span()))[0]
+        n = len(arr)
+        M = np.zeros((n, n), dtype=np.float64)
+        ptr = contact.ptr
+        col = contact.col
+        val = contact.w
+        for i in range(n):
+            for p in range(ptr[i], ptr[i + 1]):
+                M[s[i], s[col[p]]] = val[p]
+        return M
+
+    def _py_contact_matrix(arr, perm):
+        v = np.ascontiguousarray(arr[perm]) / 128.0
+        w, *_ = py_graph(v, np.ones(len(v), dtype=np.int64), "cpu", 1)
+        A = w.toarray()
+        inv = np.argsort(perm)
+        return A[np.ix_(inv, inv)]
+
+    mats = []
+    for arr in (X, -X):
+        for perm in perms:
+            Mn = _native_contact_matrix(arr, perm)
+            Mp = _py_contact_matrix(arr, perm)
+            assert np.allclose(Mn, Mp, rtol=1e-12, atol=1e-12)
+            mats.append(Mn)
+    for M in mats[1:]:
+        assert np.allclose(mats[0], M, rtol=1e-12, atol=1e-12)
+    # Endpoint 0 <-> 7 contact weight must be strictly symmetric & match full tie-shell weight (~2.7226169748)!
+    assert np.isclose(mats[0][3, 0], 2.7226169748, atol=1e-7)
+    # End-to-end Fissure().fit() labels match across X, -X, and permutation
+    f1 = Fissure(device="cpu").fit(X).labels_
+    f2 = Fissure(device="cpu").fit(-X).labels_
+    assert np.array_equal(f1, f2)

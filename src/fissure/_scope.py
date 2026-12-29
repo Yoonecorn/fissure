@@ -160,11 +160,12 @@ def contacts(sites, device, dimension, shell_width, spread=None):
             idx, dist = _knn_with_clock_py(sites, capacity, None, clock_tau)
         width, population, inverse, state = _balance(idx[:, :pilot], dist[:, :pilot], dimension)
         graph_width = math.ceil(width.max())
-        if graph_width > capacity:
+        probe = min(n - 1, graph_width + 1)
+        if probe > capacity:
             if clock_tau is not None:
-                idx, dist = _knn_with_clock_py(sites, graph_width, None, clock_tau)
+                idx, dist = _knn_with_clock_py(sites, probe, None, clock_tau)
             else:
-                idx, dist = compute_knn(sites, graph_width, device, spread=None)
+                idx, dist = compute_knn(sites, probe, device, spread=None)
     else:
         (idx, dist), (_, raw_dist) = compute_knn_dual(sites, capacity, device, spread=spread)
         prediction = math.ceil(shell_width(raw_dist, pilot, dimension)[0])
@@ -176,12 +177,13 @@ def contacts(sites, device, dimension, shell_width, spread=None):
             idx, dist = _knn_with_clock_py(sites, capacity, spread, clock_tau)
         width, population, inverse, state = _balance(idx[:, :pilot], dist[:, :pilot], dimension)
         graph_width = math.ceil(width.max())
-        if graph_width > capacity:
+        probe = min(n - 1, graph_width + 1)
+        if probe > capacity:
             if clock_tau is not None:
-                idx, dist = _knn_with_clock_py(sites, graph_width, spread, clock_tau)
+                idx, dist = _knn_with_clock_py(sites, probe, spread, clock_tau)
             else:
-                idx, dist = compute_knn(sites, graph_width, device, spread=spread)
-    return (np.ascontiguousarray(idx[:, :graph_width]), dist[:, :graph_width],
+                idx, dist = compute_knn(sites, probe, device, spread=spread)
+    return (np.ascontiguousarray(idx[:, :probe]), dist[:, :probe],
             width, population, inverse, state, frozen)
 
 

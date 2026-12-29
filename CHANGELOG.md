@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.24.0] — 2026-12-29
+
+- **Zero-constant 1D outward radial spoke-tail law in `U1d` (`csrc/unimodal.hpp`, `src/fissure/_stats.py`):** Gates `U1d`'s directional hub–spoke bypass on positive outward radial skewness and strictly larger 1D radial variance on the spoke than the hub along $\hat{u}_{\mathrm{out}}$ (0 threshold constants, Native == Pure-Python bit-exact parity). Eliminates cone-star collapse (`cone_star_14021_25` `0.7396 -> 0.9112`, `0` collapses), lifts Open-17 composite `0.7929 -> 0.7932` & ARI `0.7677 -> 0.7685`, improves `|log K|` `0.3349 -> 0.3320`, and holds `68/68` bit-exact NVIDIA L4 `CUDA == CPU` parity (`40M × 50` hard-`8 GiB` in `152.4 s`, `3.081 GiB` host RSS).
+- **Exact support-boundary tie reflection & permutation invariance (`csrc/graph.hpp`, `_native/_graph.py`, `_scope.py`, `_graph.py`):** Probes rank `m` past the support width `m = ceil(width)` in both Native and Pure-Python so exact `(m - 1, m)` boundary ties enter the tie-shell path identically under `X`, `-X`, and row permutations (`<= 1e-12`, `0/74` real-atlas diffs).
+- **Full `AnnData` `read_pbx(..., as_anndata=True)` cross-file `latent` transfer guard (`src/fissure/_pbx.py`, `src/fissure/tl.py`):** Stamps `file_id` and `shared_latent_id` into `adata.uns['pbx']` so `fissure.tl.predict()` loudly refuses unaligned cross-file per-file `latent` transfer across all 4 path/`AnnData` combinations.
+
 ## [0.23.4] - 2026-12-28
 
 ### Panbiota `.pbx` (`PBX1 v1`) Real-World Transfer & High-D Auto-Projection Fixes

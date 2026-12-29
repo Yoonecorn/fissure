@@ -938,3 +938,75 @@ def test_pbx_v0234_r2_six_fixes_and_block_bounds(tmp_path):
     assert ad_hd_x.uns["fissure"]["pbx_ref"]["rep"] == "counts_pca"
     ad_hd_q = ftl.predict(p_dup_q, ad_hd_x, device="cpu")
     assert adjusted_rand_score(ad_hd_x.obs["fissure"].cat.codes.to_numpy(), ad_hd_q.obs["fissure"].cat.codes.to_numpy()) == 1.0
+
+
+def test_pbx_v0240_anndata_read_pbx_latent_cross_file_refusal_all_4_combos(tmp_path):
+    """read_pbx(..., as_anndata=True) stamps file_id/shared_latent_id so tl.predict refuses cross-file latent across all 4 path/AnnData combinations."""
+    pytest.importorskip("anndata")
+    from scipy import sparse
+    import fissure.tl as ftl
+    from fissure import read_pbx
+
+    rng = np.random.default_rng(2401)
+    Xa = np.vstack([rng.normal(-5, 0.5, (80, 6)), rng.normal(5, 0.5, (80, 6))]).astype(np.float32)
+    Xb = np.vstack([rng.normal(-5, 0.5, (80, 6)), rng.normal(5, 0.5, (80, 6))]).astype(np.float32)
+    pa = tmp_path / "ad_lat_a.pbx"
+    pb = tmp_path / "ad_lat_b.pbx"
+    write_synthetic_pbx(pa, sparse.csr_matrix((len(Xa), 12), dtype=np.float32), latent=Xa)
+    write_synthetic_pbx(pb, sparse.csr_matrix((len(Xb), 12), dtype=np.float32), latent=Xb)
+
+    A = read_pbx(pa, as_anndata=True, load_counts=False)
+    B = read_pbx(pb, as_anndata=True, load_counts=False)
+    assert A.uns["pbx"]["file_id"] and B.uns["pbx"]["file_id"]
+    assert A.uns["pbx"]["file_id"] != B.uns["pbx"]["file_id"]
+
+    # 1. AnnData -> AnnData (explicit X_latent both, fit-only, defaults)
+    ftl.fissure(A, use_rep="X_latent", device="cpu")
+    with pytest.raises(ValueError, match="Cannot transfer per-file PBX 'latent'"):
+        ftl.predict(B, A, use_rep="X_latent", device="cpu")
+    with pytest.raises(ValueError, match="Cannot transfer per-file PBX 'latent'"):
+        ftl.predict(B, A, device="cpu")
+    # 2. AnnData -> path
+    with pytest.raises(ValueError, match="Cannot transfer per-file PBX 'latent'"):
+        ftl.predict(pb, A, device="cpu")
+    # 3. path -> AnnData & path -> path
+    A_path = ftl.fissure(pa, device="cpu")
+    with pytest.raises(ValueError, match="Cannot transfer per-file PBX 'latent'"):
+        ftl.predict(B, A_path, device="cpu")
+    with pytest.raises(ValueError, match="Cannot transfer per-file PBX 'latent'"):
+        ftl.predict(pb, A_path, device="cpu")
+    # 4. Same-file AnnData -> AnnData and matching shared_basis_id both succeed!
+    A_self = read_pbx(pa, as_anndata=True, load_counts=False)
+    ftl.predict(A_self, A, device="cpu")
+    assert "fissure" in A_self.obs
+
+    ps1 = tmp_path / "ad_shared_a.pbx"
+    ps2 = tmp_path / "ad_shared_b.pbx"
+    write_synthetic_pbx(ps1, sparse.csr_matrix((len(Xa), 12), dtype=np.float32), latent=Xa, latent_block_extra={"shared_basis_id": "shared_ad_v1"})
+    write_synthetic_pbx(ps2, sparse.csr_matrix((len(Xb), 12), dtype=np.float32), latent=Xb, latent_block_extra={"shared_basis_id": "shared_ad_v1"})
+    As1 = read_pbx(ps1, as_anndata=True, load_counts=False)
+    As2 = read_pbx(ps2, as_anndata=True, load_counts=False)
+    ftl.fissure(As1, device="cpu")
+    ftl.predict(As2, As1, device="cpu")
+    assert "fissure" in As2.obs
+
+
+def test_pbx_v0240_r2_latent_model_refuses_counts_only_anndata(tmp_path):
+    """Verify Fissure().fit(latent.pbx) refuses counts-only AnnData with matching n_vars."""
+    ad = pytest.importorskip("anndata")
+    from fissure import Fissure, read_pbx
+    import fissure.tl as ftl
+
+    rng = np.random.default_rng(771)
+    X_lat = np.vstack([rng.normal(-4.0, 0.5, (60, 8)), rng.normal(4.0, 0.5, (60, 8))]).astype(np.float32)
+    X_cnt = rng.poisson(2.0, size=(120, 8)).astype(np.float32)
+    pa = tmp_path / "ref_lat.pbx"
+    pc = tmp_path / "q_counts_same_dim.pbx"
+    write_synthetic_pbx(pa, X_cnt, latent=X_lat)
+    write_synthetic_pbx(pc, X_cnt, latent=None)
+
+    ref_model = Fissure().fit(pa)
+    q_ad = read_pbx(pc, as_anndata=True, load_counts=True)
+    assert "X_latent" not in q_ad.obsm and q_ad.n_vars == 8
+    with pytest.raises(ValueError, match="no 'X_latent'"):
+        ftl.predict(q_ad, ref_model)

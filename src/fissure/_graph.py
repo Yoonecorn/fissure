@@ -283,7 +283,8 @@ def _build_graph(x, count, idx, dist, width, population, inverse, state, frozen,
     dk = d2[rows, sizes - 1]
     tol = wilkinson_tol(x, dk)
     if has_ties is None:
-        has_ties = bool(k > 1 and np.any(np.diff(d2, axis=1) <= tol[:, None]))
+        check_mask = np.arange(1, k)[None, :] <= sizes[:, None]
+        has_ties = bool(k > 1 and np.any((np.diff(d2, axis=1) <= tol[:, None]) & check_mask))
     if has_ties:
         ip, ids, d2_vals, is_bnd, ic, bc = tie_shells(x, dk, tol, spread=spread)
         d0 = d2[:, 0]

@@ -348,6 +348,14 @@ def fissure(
     else:
         target = adata.copy() if copy else adata
         source = _representation(target, use_rep)
+        pbx_uns = target.uns.get("pbx") if isinstance(target.uns, dict) else None
+        if isinstance(pbx_uns, dict) and pbx_uns.get("file_id") and source["use_rep"] == "X_latent":
+            pbx_ref_spec = {
+                "rep": "latent",
+                "file_id": str(pbx_uns["file_id"]),
+                "shared_latent_id": str(pbx_uns.get("shared_latent_id", "")),
+                "n_features": int(target.obsm["X_latent"].shape[1]),
+            }
     X = _extract_matrix(target, source)
     model = Fissure(device=device).fit(X)
 
@@ -566,6 +574,11 @@ def predict(
     from_pbx = is_pbx_source(adata_new)
     q_file_id, q_shared_id = read_pbx_identity(adata_new) if from_pbx else ("", "")
     target = read_pbx(adata_new, as_anndata=True, load_counts=True) if from_pbx else (adata_new.copy() if copy else adata_new)
+    if not from_pbx and isinstance(getattr(target, "uns", None), dict):
+        q_pbx = target.uns.get("pbx")
+        if isinstance(q_pbx, dict) and q_pbx.get("file_id"):
+            q_file_id = str(q_pbx["file_id"])
+            q_shared_id = str(q_pbx.get("shared_latent_id", ""))
     model = _reconstruct_predictor(ref, key_ref=key_ref, device=device)
 
     ref_pbx = getattr(ref, "_pbx_ref", None) if isinstance(ref, Fissure) else ref.uns.get(key_ref, {}).get("pbx_ref")
@@ -574,7 +587,12 @@ def predict(
     else:
         source = _representation(target, use_rep)
 
-    if from_pbx and ref_pbx is not None and use_rep is None:
+    if ref_pbx is not None and str(ref_pbx.get("rep", "")) == "latent" and (source.get("use_rep") == "X_latent" or use_rep is None):
+        if "X_latent" not in target.obsm:
+            raise ValueError("Reference was fitted on PBX 'latent' coordinates, but query has no 'X_latent' representation.")
+        check_pbx_latent_compatibility(q_file_id, q_shared_id, ref_pbx)
+        X_new = _extract_matrix(target, source)
+    elif from_pbx and ref_pbx is not None and use_rep is None:
         rrep = str(ref_pbx.get("rep", ""))
         if rrep == "latent":
             if "X_latent" not in target.obsm:
