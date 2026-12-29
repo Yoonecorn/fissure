@@ -1,4 +1,4 @@
-# FISSURE (v0.23.3)
+# FISSURE (v0.23.4)
 
 **Zero-tuning, GPU-accelerated hierarchical clustering with calibrated null rejection.**
 
@@ -25,9 +25,16 @@ FISSURE builds an adaptive reversible contact graph at local empty-ball scale, p
 
 The full mathematical derivation is in [METHOD.md](METHOD.md).
 
+### What's new in v0.23.4
+
+- **Panbiota `.pbx` (`PBX1 v1`) real-world transfer & high-dimensional auto-projection fixes (zero new mandatory dependencies, zero clustering math changes):**
+  - Loudly refuses unaligned cross-file per-file `.pbx` `latent` transfer with `ValueError` unless the query matches `file_id` or shares an explicit `shared_basis_id` (`14 / 14` real Panbiota cross-file pairs verified, zero silent chance-level labels).
+  - Automatically runs deterministic pure-`numpy`/`scipy` `normalize_total(1e4) -> log1p -> HVG(<=2000) -> PCA(<=50)` (or finite-mean `NaN`-imputation + `HVG -> PCA` for float/proteomics tables) on high-dimensional non-`latent` `.pbx` files (`n_features > 50`) with strict gene-name-aligned cross-file transfer (`ValueError` on zero overlap): `CXG_D9ECDF7B` `>60 min -> 6.9 s`, `CXG_24DBD26D` `1,219 s K=1 -> 3.8 s K=4`, `BRUKER_COSMX` `254 s -> 9.2 s (ARI=0.946)`, `10X_XENIUM` `30.0 s -> 5.9 s (ARI=0.949)`, `PXD020586` `88.3 s -> 3.0 s`, `PXD086832` `1.2 s -> 0.4 s (ARI=0.244)`.
+  - Hardens `_pbx.py` against hostile within-row modular wraparound, duplicate column indices, negative shard offsets/sizes, and malformed header bounds while preserving valid `PBX1` cross-row modular wrap.
+
 ### What's new in v0.23.3
 
-- **Zero-math-change register-resident `Lanes<8>` SIMD (`csrc/base.hpp`, `csrc/spectrum.hpp`):** Replaces 64-byte stack-spilling `vdouble8` accumulators in `gather_dot`, `dot`, and `spectrum` with native-width register-resident `Lanes<8>` and direct zero-spill register `sum()` reductions. On matched 4-core CPU AB/BA benchmarks across all 26 Open-17 + README-9 atlases (`0 / 52` SHA-256 label diffs across both ISAs), Open-17 wall time drops **80.47 -> 60.87 s (`1.322×` / `+32.2%`)** on `x86-64-v3` (AVX2 — Retina `1.392×`, Fly 57k `1.363×`, PBMC 68k `1.272×`) and **62.24 -> 59.45 s (`1.047×`)** on `x86-64-v4` (AVX-512), README-9 improves **64.93 -> 61.13 s (`1.062×`)** on AVX2 and **60.23 -> 59.16 s (`1.018×`)** on AVX-512, and peak `VmHWM` drops `11.2–13.4 MiB` (`551.2 -> 537.8 MiB` AVX2).
+- **Zero-math-change register-resident `Lanes<8>` SIMD (`csrc/base.hpp`, `csrc/spectrum.hpp`):** Replaces 64-byte stack-spilling `vdouble8` accumulators in `gather_dot`, `dot`, and `spectrum` with native-width register-resident `Lanes<8>` and direct zero-spill register `sum()` reductions. On matched 4-core CPU AB/BA benchmarks (AMD EPYC 9B14, g++ 14.2.0; smaller ~2%–10% gains on Intel Xeon PyPI wheels) across all 26 Open-17 + README-9 atlases (`0 / 52` SHA-256 label diffs across both ISAs), Open-17 wall time drops **80.47 -> 60.87 s (`1.322×` / `+32.2%`)** on `x86-64-v3` (AVX2 — Retina `1.392×`, Fly 57k `1.363×`, PBMC 68k `1.272×`) and **62.24 -> 59.45 s (`1.047×`)** on `x86-64-v4` (AVX-512), README-9 improves **64.93 -> 61.13 s (`1.062×`)** on AVX2 and **60.23 -> 59.16 s (`1.018×`)** on AVX-512, and peak `VmHWM` drops `11.2–13.4 MiB` (`551.2 -> 537.8 MiB` AVX2).
 
 ### What's new in v0.23.1
 
@@ -252,7 +259,9 @@ fissure query.pbx --predict-ref sample.pbx -o predictions.tsv
 fissure sample.pbx --rep counts -o labels_counts.tsv
 ```
 
-## Known limitations (v0.23.3)
+- **Automatic representation & gene-aligned transfer:** When a `.pbx` contains a `latent` block, `rep="auto"` clusters it directly and allows same-file or matching explicit `shared_basis_id` transfer while loudly refusing unaligned cross-file per-file `latent` transfer (`ValueError`). When a `.pbx` has no `latent` block (or `--rep counts` is passed) and `n_features > 50`, FISSURE automatically runs deterministic pure-`numpy`/`scipy` `normalize_total(1e4) -> log1p -> HVG(<=2000) -> PCA(<=50)` (or finite-mean `NaN` imputation + `HVG -> PCA` for float/proteomics matrices) and aligns cross-file queries strictly by gene name (`ValueError` on zero overlap).
+
+## Known limitations (v0.23.4)
 
 - **Ultra-rare dense-atlas subtypes & closely related OOD pairs:** Real 0.2% blood-cell spikes reach 0.88 rare-group F1 (up from 0.27 in v0.16.1; 0.97 at 0.5%), while densely overlapping multi-lineage atlases (retina 0.31, Drosophila 0.43 — up from 0.23 and 0.38 in v0.19.2) still leave rare-subtype headroom; OOD novelty AUROC is 0.970 on Hydra (last-2; 0.837 across 5 splits), 0.940 on MNIST (4-split mean; 0.954 on 2-digit holdout), 0.753 on Human lung, 0.927 on Immune 33k, and 0.850 averaged across five closely related blood-subtype pairs.
 - **GPU VRAM & host page-cache RSS:** GPU-resident caching speeds up large fits up to 2.85× at higher VRAM (0.58–2.34 GiB at 1M–10M; 11.34 GiB grouped and 20.84 GiB connected at 100M on an L4). On 32 GiB hosts, mapped page-cache RSS rises on grouped 20M/100M (3.47/16.38 GiB) and is reclaimed automatically under tighter RAM limits (verified on 40M × 50 in v0.23.0 at 2.73 GiB host VmHWM / 8.54 GiB GPU-cached VRAM in 50.85 s inside a hard 8 GiB host cgroup; set `FISSURE_NO_MALLOPT=1` to disable library-load glibc `mallopt(4 MiB)`).

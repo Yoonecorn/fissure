@@ -27,7 +27,7 @@ from scipy import sparse
 from ._graph import _build_graph, _contacts, graph, shell
 from ._knn import CAPACITY, query_knn, resolve_device
 from . import _view
-from ._pbx import is_pbx_source, load_pbx_matrix
+from ._pbx import is_pbx_source, load_pbx_matrix, load_pbx_matrix_with_ref
 from ._parts import Part, assemble, level, meet, name, tell, unite, names
 from ._propose import contract, propose, refine
 from ._stats import _SeenPy, coarsen
@@ -1372,14 +1372,16 @@ class Fissure:
         self._leaf_centres_raw_ = None
         self._cand_centres_raw_ = None
         self._join_scores_ = None
+        self._pbx_ref = None
 
     def fit(self, X: np.ndarray) -> "Fissure":
         """Fit on a finite, non-empty observations-by-features matrix."""
         return self._fit_impl(X, _allow_parallel=True)
 
     def _fit_impl(self, X: np.ndarray, *, _allow_parallel: bool = True) -> "Fissure":
+        pbx_ref = None
         if is_pbx_source(X):
-            X = load_pbx_matrix(X)
+            X, pbx_ref = load_pbx_matrix_with_ref(X)
         array = X.tocsr() if sparse.issparse(X) else np.asarray(X)
         if array.ndim != 2 or array.shape[0] == 0:
             raise ValueError(f"X must be a non-empty 2D array, got shape {array.shape}.")
@@ -1424,6 +1426,7 @@ class Fissure:
             self._leaf_centres_raw_ = np.empty((1, 0), dtype=np.float64)
             self._cand_centres_raw_ = np.empty((1, 0), dtype=np.float64)
             self._join_scores_ = np.empty(0, dtype=np.float64)
+            self._pbx_ref = pbx_ref
             return self
 
         dev = resolve_device(self.device)
@@ -1553,6 +1556,7 @@ class Fissure:
                 self._leaf_centres_raw_ = leaf_centres_raw
                 self._cand_centres_raw_ = cand_centres_raw
                 self._join_scores_ = join_scores
+                self._pbx_ref = pbx_ref
                 return self
 
             table = _PyTable(x, eigenvalues, sites, owner, count, spread, w, energy, variation, clock, state, dev)
@@ -1612,6 +1616,7 @@ class Fissure:
         self._leaf_centres_raw_ = leaf_centres_raw
         self._cand_centres_raw_ = cand_centres_raw
         self._join_scores_ = join_scores
+        self._pbx_ref = pbx_ref
         return self
 
     def _fit_components(self, array, child_idx, dev: str, allow_parallel: bool):
@@ -2368,7 +2373,7 @@ class Fissure:
         if self._X_ref is None:
             raise RuntimeError("Fissure instance is not fitted yet.")
         if is_pbx_source(X_new):
-            X_new = load_pbx_matrix(X_new)
+            X_new = load_pbx_matrix(X_new, pbx_ref=getattr(self, '_pbx_ref', None))
         array = X_new.tocsr() if sparse.issparse(X_new) else np.asarray(X_new)
         d = self._X_ref.shape[1]
         if array.ndim != 2 or array.shape[1] != d:

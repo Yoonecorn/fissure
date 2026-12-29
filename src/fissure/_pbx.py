@@ -17,6 +17,7 @@ Key guarantees:
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import math
 import os
@@ -24,7 +25,7 @@ import struct
 import urllib.request
 import zlib
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Optional, Sequence
 
 import numpy as np
 
@@ -84,6 +85,8 @@ def _has_zstd() -> bool:
 
 
 def _decompress(data: bytes, codec: int, raw_size: int) -> bytes:
+    if raw_size < 0:
+        raise PbxError(f"Negative raw_size {raw_size} in PBX stream")
     if codec == CODEC_NONE:
         out = bytes(data)
     elif codec == CODEC_DEFLATE:
@@ -164,6 +167,15 @@ def _decode_shard(
     dt = np.dtype("<u2") if width == 2 else np.dtype("<u4")
     gaps = _unshuffle(b[p:q], dt)
     index = np.cumsum(gaps, dtype=dt)
+    if nnz > 1:
+        indptr = np.empty(rows + 1, dtype=np.int64)
+        indptr[0] = 0
+        np.cumsum(sizes, dtype=np.int64, out=indptr[1:])
+        same_row = np.ones(nnz, dtype=bool)
+        same_row[indptr[:-1][sizes > 0]] = False
+        same_k = np.flatnonzero(same_row)
+        if same_k.size and (np.any(gaps[same_k] == 0) or np.any(index[same_k] <= index[same_k - 1])):
+            raise PbxError("PBX shard within-row index wraparound or non-increasing indices")
     codes = b[q : q + nnz]
     values = lut[codes].copy()
     n_esc = int(np.count_nonzero(codes == ESCAPE))
@@ -227,10 +239,16 @@ class PbxReader:
                 raise PbxError(f"Unsupported PBX version {self.version} (expected {VERSION})")
             dir_offset, dir_length, dir_raw, dir_crc = int(h[6]), int(h[7]), int(h[8]), int(h[9])
             self.data_offset, self.file_length, self.front_length = int(h[10]), int(h[11]), int(h[12])
+            if dir_offset < HEADER_LENGTH or dir_length <= 0 or dir_raw <= 0:
+                raise PbxError(f"Invalid PBX directory geometry offset={dir_offset}, len={dir_length}, raw={dir_raw}")
+            if self.data_offset < dir_offset + dir_length or (self.file_length > 0 and self.file_length < self.data_offset):
+                raise PbxError(f"Invalid PBX data_offset={self.data_offset} for file_length={self.file_length}")
             packed = self._fetch(dir_offset, dir_length)
             if (zlib.crc32(packed) & 0xFFFFFFFF) != dir_crc:
                 raise PbxError("PBX directory CRC-32 mismatch")
-            self.directory: dict[str, Any] = json.loads(_decompress(packed, CODEC_DEFLATE, dir_raw))
+            dir_bytes = _decompress(packed, CODEC_DEFLATE, dir_raw)
+            self.file_id: str = hashlib.sha256(self._front[:HEADER_LENGTH] + dir_bytes).hexdigest()
+            self.directory: dict[str, Any] = json.loads(dir_bytes)
             self.meta: dict[str, Any] = dict(self.directory.get("meta", {}))
             self.meta.pop("flow", None)
             if isinstance(self.meta.get("tools"), dict):
@@ -257,6 +275,18 @@ class PbxReader:
     def close(self) -> None:
         self._source.close()
 
+    @property
+    def shared_latent_id(self) -> str:
+        """Non-empty shared embedding basis/model identifier if explicitly declared, else ''."""
+        for container in (self.blocks.get("latent"), self.blocks.get("cell/latent"), self.meta):
+            if not isinstance(container, dict):
+                continue
+            for key in ("shared_basis_id", "latent_model_id", "embedding_model_id", "embedding_model", "basis_id"):
+                val = container.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+        return ""
+
     def __enter__(self) -> "PbxReader":
         return self
 
@@ -277,7 +307,10 @@ class PbxReader:
 
     def _read_block(self, name: str) -> dict[str, Any]:
         b = self.blocks[name]
-        packed = self._fetch(self.data_offset + int(b["offset"]), int(b["size"]))
+        b_off, b_size, b_raw = int(b["offset"]), int(b["size"]), int(b["raw"])
+        if b_off < 0 or b_size < 0 or b_raw < 0:
+            raise PbxError(f"Negative block geometry on {name!r}: offset={b_off}, size={b_size}, raw={b_raw}")
+        packed = self._fetch(self.data_offset + b_off, b_size)
         if (zlib.crc32(packed) & 0xFFFFFFFF) != int(b["crc"]):
             raise PbxError(f"CRC-32 mismatch on block {name!r}")
         raw = _decompress(packed, int(b["codec"]), int(b["raw"]))
@@ -343,6 +376,9 @@ class PbxReader:
         for k in ("offset", "size", "raw", "values", "crc"):
             if len(t[k]) != n_sh:
                 raise PbxError(f"PBX {kind} table {k!r} length {len(t[k])} != {n_sh}")
+        for k in ("offset", "size", "raw", "values"):
+            if any(int(v) < 0 for v in t[k]):
+                raise PbxError(f"Negative value in PBX {kind} table {k!r}")
         return starts
 
     @staticmethod
@@ -576,30 +612,474 @@ def _open_panbiota_pbx(source: str | os.PathLike[str]):
     return None
 
 
-def load_pbx_matrix(
+_PBX_PCA_DIM_THRESHOLD = 50
+_PBX_MAX_HVGS = 2000
+_PBX_MAX_PCS = 50
+
+
+def _pbx_feature_keys(reader: PbxReader) -> tuple[list[str], list[str]]:
+    """Return (gene_names, gene_ids) lists of length n_genes."""
+    names = reader.gene_names()
+    ids = reader.gene_ids()
+    if len(names) != reader.n_genes:
+        names = [f"gene_{i}" for i in range(reader.n_genes)]
+    if len(ids) != reader.n_genes:
+        ids = list(names)
+    return names, ids
+
+
+def _deterministic_pca_fit(
+    M: np.ndarray,
+    n_pcs: int = _PBX_MAX_PCS,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Exact deterministic pure-numpy/scipy centered PCA (zero sklearn dep, canonical sign flip)."""
+    from scipy.linalg import eigh
+
+    M64 = np.asarray(M, dtype=np.float64)
+    n_cells, n_feat = M64.shape
+    mean = M64.mean(axis=0)
+    M64 = M64 - mean
+    k = min(int(n_pcs), n_cells - 1, n_feat)
+    if k < 1:
+        k = min(1, n_feat)
+    if k <= 0:
+        return np.zeros((n_cells, 0), dtype=np.float32), mean, np.zeros((0, n_feat), dtype=np.float64)
+
+    if n_cells >= n_feat:
+        gram = M64.T @ M64
+        vals, vecs = eigh(gram, subset_by_index=(n_feat - k, n_feat - 1))
+        order = np.argsort(vals)[::-1]
+        vals = np.maximum(vals[order], 0.0)
+        vecs = vecs[:, order]
+        vmax = float(vals[0]) if vals.size else 0.0
+        keep = vals > (1e-12 * vmax) if vmax > 0.0 else np.arange(vals.size) == 0
+        if not np.any(keep):
+            keep[0] = True
+        comps = np.ascontiguousarray(vecs[:, keep].T, dtype=np.float64)
+        for j in range(comps.shape[0]):
+            idx_max = int(np.argmax(np.abs(comps[j])))
+            if comps[j, idx_max] < 0.0:
+                comps[j] = -comps[j]
+        Z = (M64 @ comps.T).astype(np.float32, copy=False)
+    else:
+        gram = M64 @ M64.T
+        vals, u = eigh(gram, subset_by_index=(n_cells - k, n_cells - 1))
+        order = np.argsort(vals)[::-1]
+        vals = np.maximum(vals[order], 0.0)
+        u = u[:, order]
+        vmax = float(vals[0]) if vals.size else 0.0
+        keep = vals > (1e-12 * vmax) if vmax > 0.0 else np.arange(vals.size) == 0
+        if not np.any(keep):
+            keep[0] = True
+        vals = vals[keep]
+        u = u[:, keep]
+        s = np.sqrt(vals)
+        comps = np.zeros((s.size, n_feat), dtype=np.float64)
+        for j in range(s.size):
+            if s[j] > 0.0:
+                v = (u[:, j] @ M64) / s[j]
+                nrm = float(np.linalg.norm(v))
+                if nrm > 0.0:
+                    v /= nrm
+                idx_max = int(np.argmax(np.abs(v)))
+                if v[idx_max] < 0.0:
+                    v = -v
+                    u[:, j] = -u[:, j]
+                comps[j] = v
+        Z = (u * s[None, :]).astype(np.float32, copy=False)
+
+    return np.ascontiguousarray(Z, dtype=np.float32), np.ascontiguousarray(mean, dtype=np.float64), comps
+
+
+def fit_pbx_counts_pca(
+    C: Any,
+    gene_names: Sequence[str],
+    gene_ids: Optional[Sequence[str]] = None,
+    *,
+    file_id: str = "",
+    max_hvgs: int = _PBX_MAX_HVGS,
+    n_pcs: int = _PBX_MAX_PCS,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Deterministic log-norm + HVG + PCA (or NaN-imputed HVG + PCA for float/proteomics) on sparse counts."""
+    from scipy import sparse
+
+    csr = C.tocsr().copy() if sparse.issparse(C) else sparse.csr_matrix(np.asarray(C, dtype=np.float32))
+    csr = csr.astype(np.float32, copy=False)
+    n_cells, n_genes = csr.shape
+    g_names = [str(g) for g in gene_names]
+    g_ids = [str(g) for g in (gene_ids if gene_ids is not None else g_names)]
+
+    data = csr.data
+    bad_mask = ~np.isfinite(data) if data.size else np.zeros(0, dtype=bool)
+    has_nonfinite = bool(bad_mask.any())
+    fin = data[~bad_mask] if has_nonfinite else data
+    has_neg = bool((fin < 0.0).any()) if fin.size else False
+
+    if not has_nonfinite and not has_neg:
+        mode = "counts_lognorm"
+        rs = np.asarray(csr.sum(axis=1), dtype=np.float64).ravel()
+        scale = (1e4 / np.maximum(rs, 1.0)).astype(np.float32)
+        csr = sparse.diags(scale, format="csr") @ csr
+        csr = csr.tocsr()
+        csr.data = np.log1p(csr.data)
+        mu = np.asarray(csr.mean(axis=0), dtype=np.float64).ravel()
+        ex2 = np.asarray(csr.power(2).mean(axis=0), dtype=np.float64).ravel()
+        var = np.maximum(ex2 - mu * mu, 0.0)
+        n_hvg = min(int(max_hvgs), n_genes)
+        order = np.lexsort((np.arange(n_genes, dtype=np.int64), -var))
+        hvg_idx = np.sort(order[:n_hvg])
+        M = csr[:, hvg_idx].toarray().astype(np.float64, copy=False)
+        impute_mean = np.zeros(hvg_idx.size, dtype=np.float64)
+    else:
+        mode = "float_impute"
+        csc = csr.tocsc()
+        obs_mean = np.zeros(n_genes, dtype=np.float64)
+        var = np.zeros(n_genes, dtype=np.float64)
+        for j in range(n_genes):
+            a, b = int(csc.indptr[j]), int(csc.indptr[j + 1])
+            col_d = csc.data[a:b]
+            fmask = np.isfinite(col_d)
+            n_bad = int(col_d.size - fmask.sum())
+            n_obs = n_cells - n_bad
+            if n_obs <= 0:
+                continue
+            vals = col_d[fmask].astype(np.float64, copy=False)
+            s1 = float(vals.sum())
+            s2 = float((vals * vals).sum())
+            m = s1 / float(n_obs)
+            obs_mean[j] = m
+            var[j] = max(s2 / float(n_obs) - m * m, 0.0)
+        n_hvg = min(int(max_hvgs), n_genes)
+        order = np.lexsort((np.arange(n_genes, dtype=np.int64), -var))
+        hvg_idx = np.sort(order[:n_hvg])
+        M = csr[:, hvg_idx].toarray().astype(np.float64, copy=False)
+        impute_mean = obs_mean[hvg_idx]
+        bad = ~np.isfinite(M)
+        if bad.any():
+            rows_b, cols_b = np.where(bad)
+            M[rows_b, cols_b] = impute_mean[cols_b]
+
+    Z, ref_mean, comps = _deterministic_pca_fit(M, n_pcs=n_pcs)
+    pbx_ref = {
+        "rep": "counts_pca",
+        "mode": mode,
+        "file_id": str(file_id),
+        "shared_latent_id": "",
+        "hvg_idx": np.asarray(hvg_idx, dtype=np.int64),
+        "hvg_names": np.asarray([g_names[int(i)] for i in hvg_idx], dtype=str),
+        "hvg_ids": np.asarray([g_ids[int(i)] for i in hvg_idx], dtype=str),
+        "impute_mean": impute_mean,
+        "mean": ref_mean,
+        "components": comps,
+        "n_features": int(Z.shape[1]),
+    }
+    return Z, pbx_ref
+
+
+def _align_pbx_columns(
+    q_names: Sequence[str],
+    q_ids: Sequence[str],
+    ref_names: Sequence[str],
+    ref_ids: Sequence[str],
+    *,
+    same_file: bool = False,
+    ref_col_idx: Optional[Sequence[int]] = None,
+    n_query_cols: Optional[int] = None,
+) -> list[int]:
+    """Map each reference feature slot to a query column index (-1 when absent).
+
+    Uses exact column indices on same-file self-transfer (0.0 diff even when
+    gene_names contain duplicates), prefers unique gene_ids across files when
+    they overlap, and falls back to occurrence-order gene_names matching.
+    """
+    n_q = len(q_names) if n_query_cols is None else int(n_query_cols)
+    if same_file and ref_col_idx is not None and len(ref_col_idx) == len(ref_names):
+        idxs = [int(i) for i in ref_col_idx]
+        if all(0 <= i < n_q for i in idxs):
+            return idxs
+
+    q_id_list = [str(g) for g in q_ids]
+    r_id_list = [str(g) for g in ref_ids]
+    q_nm_list = [str(g) for g in q_names]
+    r_nm_list = [str(g) for g in ref_names]
+
+    q_ids_synth = bool(q_id_list) and all(g == f"gene_{i}" for i, g in enumerate(q_id_list))
+    r_ids_synth = bool(r_id_list) and all(g == f"gene_{i}" for i, g in enumerate(r_id_list))
+    if (
+        q_id_list and r_id_list and not q_ids_synth and not r_ids_synth
+        and len(set(q_id_list)) == len(q_id_list) and len(set(r_id_list)) == len(r_id_list)
+    ):
+        id_map = {gid: idx for idx, gid in enumerate(q_id_list)}
+        id_cols = [id_map.get(gid, -1) for gid in r_id_list]
+        if any(c >= 0 for c in id_cols):
+            return id_cols
+
+    name_occ: dict[str, list[int]] = {}
+    for idx, nm in enumerate(q_nm_list):
+        name_occ.setdefault(nm, []).append(idx)
+    seen_cnt: dict[str, int] = {}
+    cols: list[int] = []
+    for nm in r_nm_list:
+        occ = name_occ.get(nm)
+        k = seen_cnt.get(nm, 0)
+        seen_cnt[nm] = k + 1
+        cols.append(occ[k] if (occ is not None and k < len(occ)) else (occ[0] if occ else -1))
+    if any(c >= 0 for c in cols):
+        return cols
+
+    if not q_ids_synth and not r_ids_synth:
+        id_occ: dict[str, int] = {}
+        for idx, gid in enumerate(q_id_list):
+            if gid not in id_occ:
+                id_occ[gid] = idx
+        cols = [id_occ.get(gid, -1) for gid in r_id_list]
+        if any(c >= 0 for c in cols):
+            return cols
+    raise ValueError(
+        "Cannot transfer across .pbx files: 0 reference features matched in query .pbx "
+        "(checked gene_ids and gene_names)."
+    )
+
+
+def align_pbx_counts_raw(
+    C: Any,
+    gene_names: Sequence[str],
+    gene_ids: Optional[Sequence[str]],
+    pbx_ref: dict[str, Any],
+    *,
+    query_file_id: str = "",
+) -> Any:
+    """Align low-dimensional raw counts to reference gene order and apply saved NaN imputation."""
+    from scipy import sparse
+
+    csr = C.tocsr().copy() if sparse.issparse(C) else sparse.csr_matrix(np.asarray(C, dtype=np.float32))
+    csr = csr.astype(np.float32, copy=False)
+    q_names = [str(g) for g in gene_names]
+    q_ids = [str(g) for g in (gene_ids if gene_ids is not None else q_names)]
+    ref_names = [str(g) for g in pbx_ref.get("gene_names", [])]
+    ref_ids = [str(g) for g in pbx_ref.get("gene_ids", ref_names)]
+    same_file = bool(query_file_id and str(pbx_ref.get("file_id", "")) == query_file_id)
+
+    if ref_names:
+        cols = _align_pbx_columns(
+            q_names,
+            q_ids,
+            ref_names,
+            ref_ids,
+            same_file=same_file,
+            ref_col_idx=list(range(len(ref_names))) if same_file and len(ref_names) == csr.shape[1] else None,
+            n_query_cols=csr.shape[1],
+        )
+        n_ref = len(ref_names)
+        need_remap = (csr.shape[1] != n_ref) or (cols != list(range(n_ref)))
+        if need_remap:
+            imp = pbx_ref.get("impute_mean")
+            if imp is not None and len(imp) == n_ref:
+                M = np.tile(np.asarray(imp, dtype=np.float32)[None, :], (csr.shape[0], 1))
+            else:
+                M = np.zeros((csr.shape[0], n_ref), dtype=np.float32)
+            pdst = [j for j, c in enumerate(cols) if c >= 0]
+            psrc = [cols[j] for j in pdst]
+            M[:, pdst] = csr[:, psrc].toarray().astype(np.float32, copy=False)
+            csr = sparse.csr_matrix(M)
+
+    if csr.data.size and not np.isfinite(csr.data).all():
+        M = csr.toarray().astype(np.float64)
+        imp = pbx_ref.get("impute_mean")
+        for j in range(M.shape[1]):
+            bad = ~np.isfinite(M[:, j])
+            if bad.any():
+                if imp is not None and j < len(imp):
+                    fill = float(imp[j])
+                else:
+                    fm = ~bad
+                    fill = float(M[fm, j].mean()) if fm.any() else 0.0
+                M[bad, j] = fill
+        csr = sparse.csr_matrix(M.astype(np.float32))
+    return csr
+
+
+def transform_pbx_counts_pca(
+    C: Any,
+    gene_names: Sequence[str],
+    gene_ids: Optional[Sequence[str]],
+    pbx_ref: dict[str, Any],
+    *,
+    query_file_id: str = "",
+) -> np.ndarray:
+    """Align query counts by gene_ids/gene_names (exact indices on same-file) and project into reference PCA space."""
+    from scipy import sparse
+
+    csr = C.tocsr().copy() if sparse.issparse(C) else sparse.csr_matrix(np.asarray(C, dtype=np.float32))
+    csr = csr.astype(np.float32, copy=False)
+    n_cells, n_genes = csr.shape
+    q_names = [str(g) for g in gene_names]
+    q_ids = [str(g) for g in (gene_ids if gene_ids is not None else q_names)]
+
+    ref_names = [str(g) for g in pbx_ref["hvg_names"]]
+    ref_ids = [str(g) for g in pbx_ref.get("hvg_ids", ref_names)]
+    n_hvg = len(ref_names)
+    same_file = bool(query_file_id and str(pbx_ref.get("file_id", "")) == query_file_id)
+    src_cols = _align_pbx_columns(
+        q_names,
+        q_ids,
+        ref_names,
+        ref_ids,
+        same_file=same_file,
+        ref_col_idx=pbx_ref.get("hvg_idx"),
+        n_query_cols=n_genes,
+    )
+
+    mode = str(pbx_ref["mode"])
+    ref_mean = np.asarray(pbx_ref["mean"], dtype=np.float64)
+    comps = np.asarray(pbx_ref["components"], dtype=np.float64)
+    impute_mean = np.asarray(pbx_ref.get("impute_mean", np.zeros(n_hvg, dtype=np.float64)), dtype=np.float64)
+
+    if mode == "counts_lognorm":
+        if csr.data.size:
+            bad_d = ~np.isfinite(csr.data)
+            if bad_d.any():
+                csr.data[bad_d] = 0.0
+            neg_d = csr.data < 0.0
+            if neg_d.any():
+                csr.data[neg_d] = 0.0
+        rs = np.asarray(csr.sum(axis=1), dtype=np.float64).ravel()
+        scale = (1e4 / np.maximum(rs, 1.0)).astype(np.float32)
+        csr = sparse.diags(scale, format="csr") @ csr
+        csr = csr.tocsr()
+        csr.data = np.log1p(csr.data)
+
+        M = np.zeros((n_cells, n_hvg), dtype=np.float64)
+        present_dst = [j for j, c in enumerate(src_cols) if c >= 0]
+        present_src = [src_cols[j] for j in present_dst]
+        M[:, present_dst] = csr[:, present_src].toarray().astype(np.float64, copy=False)
+    else:
+        M = np.tile(impute_mean[None, :], (n_cells, 1))
+        present_dst = [j for j, c in enumerate(src_cols) if c >= 0]
+        present_src = [src_cols[j] for j in present_dst]
+        sub = csr[:, present_src].toarray().astype(np.float64, copy=False)
+        bad = ~np.isfinite(sub)
+        if bad.any():
+            rb, cb = np.where(bad)
+            sub[rb, cb] = impute_mean[np.asarray(present_dst, dtype=np.int64)[cb]]
+        M[:, present_dst] = sub
+
+    Z = ((M - ref_mean) @ comps.T).astype(np.float32, copy=False)
+    return np.ascontiguousarray(Z, dtype=np.float32)
+
+
+def read_pbx_identity(source: str | os.PathLike[str] | PbxReader) -> tuple[str, str]:
+    """Return ``(file_id, shared_latent_id)`` from a `.pbx` source without reading counts."""
+    if isinstance(source, PbxReader):
+        return source.file_id, source.shared_latent_id
+    with PbxReader(source) as r:
+        return r.file_id, r.shared_latent_id
+
+
+def check_pbx_latent_compatibility(
+    query_file_id: str,
+    query_shared_id: str,
+    pbx_ref: dict[str, Any],
+) -> None:
+    """Refuse unaligned cross-file per-file `.pbx` `latent` transfer loudly with `ValueError`."""
+    ref_file_id = str(pbx_ref.get("file_id", ""))
+    ref_shared_id = str(pbx_ref.get("shared_latent_id", ""))
+    if ref_file_id and query_file_id == ref_file_id:
+        return
+    if ref_shared_id and query_shared_id and query_shared_id == ref_shared_id:
+        return
+    raise ValueError(
+        "Cannot transfer per-file PBX 'latent' coordinates across different .pbx files without a shared "
+        "embedding basis ID. Each file's 'latent' block lives in its own unaligned coordinate system. "
+        "Pass aligned embeddings explicitly, or fit and predict with gene-aligned counts "
+        "(e.g. CLI `--rep counts` or `fissure.tl.fissure(path, use_rep='X')`)."
+    )
+
+
+def load_pbx_matrix_with_ref(
     source: str | os.PathLike[str] | PbxReader,
     *,
     rep: str = "auto",
-) -> Any:
-    """Load the clustering matrix from a `.pbx` path, URL, or open `PbxReader`.
-
-    - ``rep="auto"`` (default): returns the dense float32 ``latent`` embedding when
-      present (`shape == (n_cells, d)` with `d > 0`), else the float32 CSR ``counts`` matrix.
-    - ``rep="latent"``: requires and returns the dense float32 ``latent`` block.
-    - ``rep="counts"``: returns the `(n_cells, n_genes)` float32 CSR ``counts`` matrix.
-    """
+    pbx_ref: Optional[dict[str, Any]] = None,
+) -> tuple[Any, dict[str, Any]]:
+    """Load the clustering/transfer matrix from a `.pbx` source together with its provenance/projection spec."""
     if rep not in ("auto", "latent", "counts"):
         raise ValueError(f"Unsupported .pbx representation {rep!r}; expected 'auto', 'latent', or 'counts'.")
     owns = not isinstance(source, PbxReader)
     reader = PbxReader(source) if owns else source
     try:
+        if pbx_ref is not None:
+            ref_rep = str(pbx_ref.get("rep", ""))
+            if ref_rep == "latent":
+                if rep == "counts":
+                    raise ValueError("Reference was fitted on PBX 'latent' coordinates; cannot transfer using rep='counts'.")
+                lat = reader.latent()
+                if lat is None or lat.ndim != 2 or lat.shape[0] != reader.n_cells or lat.shape[1] <= 0:
+                    raise ValueError(
+                        "Reference was fitted on PBX 'latent' coordinates, but query .pbx has no 'latent' block."
+                    )
+                check_pbx_latent_compatibility(reader.file_id, reader.shared_latent_id, pbx_ref)
+                return np.ascontiguousarray(lat, dtype=np.float32), pbx_ref
+            if ref_rep == "counts_pca":
+                C = reader.read_counts_csr()
+                g_names, g_ids = _pbx_feature_keys(reader)
+                return transform_pbx_counts_pca(C, g_names, g_ids, pbx_ref, query_file_id=reader.file_id), pbx_ref
+            if ref_rep == "counts_raw":
+                C = reader.read_counts_csr()
+                g_names, g_ids = _pbx_feature_keys(reader)
+                return align_pbx_counts_raw(C, g_names, g_ids, pbx_ref, query_file_id=reader.file_id), pbx_ref
+
         if rep in ("auto", "latent"):
             lat = reader.latent()
             if lat is not None and lat.ndim == 2 and lat.shape[0] == reader.n_cells and lat.shape[1] > 0:
-                return np.ascontiguousarray(lat, dtype=np.float32)
+                spec = {
+                    "rep": "latent",
+                    "file_id": reader.file_id,
+                    "shared_latent_id": reader.shared_latent_id,
+                    "n_features": int(lat.shape[1]),
+                }
+                return np.ascontiguousarray(lat, dtype=np.float32), spec
             if rep == "latent":
                 raise PbxError(f"PBX source {reader.path!r} does not contain a 'latent' block.")
-        return reader.read_counts_csr()
+
+        C = reader.read_counts_csr()
+        g_names, g_ids = _pbx_feature_keys(reader)
+        if C.shape[1] > _PBX_PCA_DIM_THRESHOLD and C.shape[0] > 2:
+            return fit_pbx_counts_pca(C, g_names, g_ids, file_id=reader.file_id)
+        impute_raw = None
+        if C.data.size and not np.isfinite(C.data).all():
+            M = C.toarray().astype(np.float64)
+            impute_raw = np.zeros(M.shape[1], dtype=np.float64)
+            for j in range(M.shape[1]):
+                fm = np.isfinite(M[:, j])
+                mu_j = float(M[fm, j].mean()) if fm.any() else 0.0
+                impute_raw[j] = mu_j
+                M[~fm, j] = mu_j
+            from scipy import sparse
+
+            C = sparse.csr_matrix(M.astype(np.float32))
+        spec = {
+            "rep": "counts_raw",
+            "file_id": reader.file_id,
+            "shared_latent_id": "",
+            "gene_names": np.asarray(g_names, dtype=str),
+            "gene_ids": np.asarray(g_ids, dtype=str),
+            "n_features": int(C.shape[1]),
+        }
+        if impute_raw is not None:
+            spec["impute_mean"] = impute_raw
+        return C, spec
     finally:
         if owns:
             reader.close()
+
+
+def load_pbx_matrix(
+    source: str | os.PathLike[str] | PbxReader,
+    *,
+    rep: str = "auto",
+    pbx_ref: Optional[dict[str, Any]] = None,
+) -> Any:
+    """Load the clustering/transfer matrix from a `.pbx` path, URL, or open `PbxReader`."""
+    X, _ = load_pbx_matrix_with_ref(source, rep=rep, pbx_ref=pbx_ref)
+    return X

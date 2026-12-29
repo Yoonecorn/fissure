@@ -17,7 +17,7 @@ from typing import Optional, Tuple
 import numpy as np
 
 from .. import _view
-from .._pbx import is_pbx_source, load_pbx_matrix
+from .._pbx import is_pbx_source, load_pbx_matrix, load_pbx_matrix_with_ref
 from .._parts import assemble, elsewhere, moved, names
 from . import _native
 from ._device import resolve_device
@@ -839,11 +839,13 @@ class Fissure:
         self._leaf_centres_raw_ = None
         self._cand_centres_raw_ = None
         self._join_scores_ = None
+        self._pbx_ref = None
 
     def fit(self, X: np.ndarray) -> "Fissure":
         """Fit on a finite, non-empty observations-by-features matrix or `.pbx` source."""
+        pbx_ref = None
         if is_pbx_source(X):
-            X = load_pbx_matrix(X)
+            X, pbx_ref = load_pbx_matrix_with_ref(X)
         array = X.tocsr() if hasattr(X, "tocsr") else np.asarray(X)
         if array.ndim != 2 or array.shape[0] == 0:
             raise ValueError(f"X must be a non-empty 2D array, got shape {array.shape}.")
@@ -877,6 +879,7 @@ class Fissure:
                 model = Fissure(self.device)
                 model._device_resolved_ = backend
                 model._fit(array, None, pages=False)
+        model._pbx_ref = pbx_ref
         self.__dict__.update(model.__dict__)
         return self
 
@@ -1368,7 +1371,7 @@ class Fissure:
         if self._sites is None:
             raise RuntimeError("Fissure instance is not fitted yet.")
         if is_pbx_source(X_new):
-            X_new = load_pbx_matrix(X_new)
+            X_new = load_pbx_matrix(X_new, pbx_ref=getattr(self, '_pbx_ref', None))
         array = X_new.tocsr() if hasattr(X_new, "tocsr") else np.asarray(X_new)
         self._verify()
         d = self._sites.d

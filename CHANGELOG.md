@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.4] - 2026-12-28
+
+### Panbiota `.pbx` (`PBX1 v1`) Real-World Transfer & High-D Auto-Projection Fixes
+- **Loud refusal of unaligned cross-file per-file `.pbx` `latent` transfer (`ValueError`):** Records a deterministic `file_id` (`SHA-256` of header + directory JSON) and any explicit `shared_basis_id` on `Fissure` (preserved across `pickle`), `fissure.tl.fissure()` / `tl.predict()`, and CLI `--predict-ref`. Same-file transfer and matching explicit shared embedding bases succeed cleanly, while distinct `.pbx` files with independent per-file `latent` blocks raise `ValueError` instead of emitting unaligned chance-level labels (`14 / 14` real Panbiota pairs verified).
+- **Automatic deterministic `log1p + HVG(<=2000) + PCA(<=50)` & gene-name-aligned transfer for high-D non-`latent` `.pbx` files (`n_features > 50`):** Pure `numpy` + `scipy` exact Gram `eigh` with canonical sign convention (zero new dependencies; finite-mean `NaN` imputation for float/proteomics matrices) and strict `gene_names` alignment on cross-file `predict()` / `predict_proba()` / `tl.predict()` / `--predict-ref` (`ValueError` on zero gene overlap). Speeds up real canaries up to `>520×` (`CXG_D9ECDF7B` `>60 min -> 6.9 s`, `CXG_24DBD26D` `1,219 s K=1 -> 3.8 s K=4`, `BRUKER_COSMX` `254 s -> 9.2 s ARI=0.946`, `10X_XENIUM` `30.0 s -> 5.9 s ARI=0.949`, `PXD020586` `88.3 s -> 3.0 s`, `PXD086832` `1.2 s -> 0.4 s ARI=0.244`).
+- **Hostile `.pbx` bounds hardening (`src/fissure/_pbx.py`):** Adds vectorized within-row modular-wraparound & duplicate-index validation (preserving valid cross-row modular wrap), header directory/data offset bounds, negative shard offset/size/raw guards, and offline unit tests in `tests/test_pbx.py`. Zero `csrc/` changes, zero clustering math changes, zero new sensitive constants (`9` unchanged).
+
 ## [0.23.3] - 2026-12-28
 
 ### Performance

@@ -64,8 +64,11 @@ def write_synthetic_pbx(
     counts: sparse.csr_matrix,
     *,
     latent: np.ndarray | None = None,
+    latent_block_extra: dict | None = None,
     barcodes: list[str] | None = None,
     gene_names: list[str] | None = None,
+    gene_ids: list[str] | None = None,
+    meta: dict | None = None,
     cell_types: list[str] | None = None,
     include_held_back: bool = False,
 ) -> Path:
@@ -116,12 +119,17 @@ def write_synthetic_pbx(
 
     gn_bytes = "\n".join(gene_names).encode("utf-8")
     add_block("gene/name", [("name", "utf8", [n_genes], gn_bytes, None)])
+    if gene_ids is not None:
+        gi_bytes = "\n".join(gene_ids).encode("utf-8")
+        add_block("gene/id", [("id", "utf8", [n_genes], gi_bytes, None)])
 
     flags = 0
     if latent is not None:
         flags |= 4
         lat32 = np.ascontiguousarray(latent, dtype="<f4")
         add_block("latent", [("latent", "f32", list(lat32.shape), _shuffle(lat32), "shuffle")])
+        if latent_block_extra:
+            blocks_meta[-1].update(latent_block_extra)
 
     # Gene shards (deflate-raw) + cell chunks (deflate-raw so zero optional zstd dependency needed)
     def add_shards(mat, step: int, width: int):
@@ -150,7 +158,7 @@ def write_synthetic_pbx(
     directory = {
         "format": "pbx",
         "version": VERSION,
-        "meta": {"accession": "SYNTH_TEST", "species": "homo_sapiens", "modality": "rna", "flow": {"held_back": True}},
+        "meta": dict({"accession": "SYNTH_TEST", "species": "homo_sapiens", "modality": "rna", "flow": {"held_back": True}}, **(meta or {})),
         "blocks": blocks_meta,
         "counts": {
             "dictionary": base64.b64encode(lut.tobytes()).decode("ascii"),
@@ -668,3 +676,265 @@ def test_pbx_r2_hostile_width4_uint32_wrap_file_and_dict_cat_bounds(tmp_path):
     # OOB category code raises PbxError!
     with pytest.raises(PbxError, match="out of bounds"):
         PbxReader._checked_categories(np.array([0, 5], dtype=np.uint8), ["A", "B"], "cell/cell_type")
+
+
+def test_pbx_v0234_refuse_unaligned_cross_file_latent_and_allow_same_or_shared(tmp_path):
+    """Cross-file per-file latent transfer must raise ValueError; same file, pickled model, or matching shared_basis_id succeeds."""
+    import pickle
+
+    rng = np.random.default_rng(23401)
+    lat_a = np.vstack([rng.normal(-5.0, 0.5, (90, 6)), rng.normal(5.0, 0.5, (90, 6))]).astype(np.float32)
+    lat_b = np.vstack([rng.normal(-5.0, 0.5, (80, 6)), rng.normal(5.0, 0.5, (80, 6))]).astype(np.float32)
+    cnt_a = sparse.csr_matrix(rng.poisson(1.5, (180, 20)).astype(np.float32))
+    cnt_b = sparse.csr_matrix(rng.poisson(1.5, (160, 20)).astype(np.float32))
+    pa = tmp_path / "file_a.pbx"
+    pb = tmp_path / "file_b.pbx"
+    write_synthetic_pbx(pa, cnt_a, latent=lat_a, meta={"accession": "FILE_A"})
+    write_synthetic_pbx(pb, cnt_b, latent=lat_b, meta={"accession": "FILE_B"})
+
+    m = Fissure("cpu").fit(pa)
+    p_self, n_self = m.predict_proba(pa)
+    assert p_self.shape == (180, m.n_clusters_)
+    m2 = pickle.loads(pickle.dumps(m))
+    p_self2, n_self2 = m2.predict_proba(pa)
+    assert np.allclose(p_self, p_self2, atol=1e-12) and np.allclose(n_self, n_self2, atol=1e-12)
+
+    with pytest.raises(ValueError, match="unaligned coordinate system"):
+        m.predict(pb)
+    with pytest.raises(ValueError, match="unaligned coordinate system"):
+        m.predict_proba(pb)
+    with pytest.raises(ValueError, match="unaligned coordinate system"):
+        m2.predict(pb)
+
+    from fissure.__main__ import main as cli_main
+    with pytest.raises(ValueError, match="unaligned coordinate system"):
+        cli_main([str(pb), "--predict-ref", str(pa), "-o", str(tmp_path / "out.tsv")])
+
+    ps1 = tmp_path / "shared_1.pbx"
+    ps2 = tmp_path / "shared_2.pbx"
+    write_synthetic_pbx(ps1, cnt_a, latent=lat_a, meta={"accession": "S1", "shared_basis_id": "ventris_v3"})
+    write_synthetic_pbx(ps2, cnt_b, latent=lat_b, meta={"accession": "S2", "shared_basis_id": "ventris_v3"})
+    ms = Fissure("cpu").fit(ps1)
+    q_s = ms.predict(ps2)
+    assert q_s.shape == (160,) and len(np.unique(q_s)) == 2
+
+    try:
+        import anndata  # noqa: F401
+    except ImportError:
+        return
+    import fissure
+    ref_ad = fissure.tl.fissure(pa, device="cpu")
+    q_same = fissure.tl.predict(pa, ref_ad, device="cpu")
+    assert len(q_same) == 180
+    with pytest.raises(ValueError, match="unaligned coordinate system"):
+        fissure.tl.predict(pb, ref_ad, device="cpu")
+
+
+def test_pbx_v0234_high_d_counts_auto_pca_nan_proteomics_and_gene_aligned_transfer(tmp_path):
+    """High-D (>50 genes) non-latent .pbx auto-runs deterministic log-norm+HVG+PCA, handles NaN proteomics, and aligns query genes by name."""
+    from sklearn.metrics import adjusted_rand_score
+
+    rng = np.random.default_rng(23402)
+    n_g = 120
+    genes_a = [f"GENE_{i:03d}" for i in range(n_g)]
+    rate0 = np.full(n_g, 0.4); rate0[:20] = 6.0
+    rate1 = np.full(n_g, 0.4); rate1[20:40] = 6.0
+    X_a = np.vstack([rng.poisson(rate0, (120, n_g)), rng.poisson(rate1, (120, n_g))]).astype(np.float32)
+    y_a = np.array([0] * 120 + [1] * 120)
+    perm = rng.permutation(n_g)
+    keep_q = perm[:110]
+    genes_b = [genes_a[i] for i in keep_q] + [f"EXTRA_{j}" for j in range(15)]
+    X_b_full = np.vstack([rng.poisson(rate0, (80, n_g)), rng.poisson(rate1, (80, n_g))]).astype(np.float32)
+    X_b = np.hstack([X_b_full[:, keep_q], rng.poisson(0.4, (160, 15)).astype(np.float32)])
+    y_b = np.array([0] * 80 + [1] * 80)
+
+    pa = tmp_path / "hd_ref.pbx"
+    pb = tmp_path / "hd_qry.pbx"
+    pc = tmp_path / "hd_disjoint.pbx"
+    write_synthetic_pbx(pa, sparse.csr_matrix(X_a), gene_names=genes_a, gene_ids=genes_a)
+    write_synthetic_pbx(pb, sparse.csr_matrix(X_b), gene_names=genes_b, gene_ids=genes_b)
+    write_synthetic_pbx(pc, sparse.csr_matrix(X_b[:, :60]), gene_names=[f"OTHER_{i}" for i in range(60)], gene_ids=[f"OTHER_{i}" for i in range(60)])
+
+    m = Fissure("cpu").fit(pa)
+    assert m._pbx_ref["rep"] == "counts_pca" and m._pbx_ref["mode"] == "counts_lognorm"
+    assert adjusted_rand_score(y_a, m.labels_) > 0.95
+    m_det = Fissure("cpu").fit(pa)
+    assert np.array_equal(m.labels_, m_det.labels_)
+    pred_b = m.predict(pb)
+    assert adjusted_rand_score(y_b, pred_b) > 0.95
+    with pytest.raises(ValueError, match="0 reference features matched"):
+        m.predict(pc)
+
+    import warnings
+    prot_names = [f"PROT_{i}" for i in range(80)]
+    P_prot = np.vstack([rng.normal(-2.0, 0.5, (100, 80)), rng.normal(2.0, 0.5, (100, 80))]).astype(np.float32)
+    P_prot[rng.random(P_prot.shape) < 0.15] = np.nan
+    P_prot_q = np.vstack([rng.normal(-2.0, 0.5, (50, 80)), rng.normal(2.0, 0.5, (50, 80))]).astype(np.float32)
+    P_prot_q[rng.random(P_prot_q.shape) < 0.20] = np.nan
+    q_perm = rng.permutation(80)[:70]
+    pp = tmp_path / "prot_nan_ref.pbx"
+    pp_q = tmp_path / "prot_nan_qry.pbx"
+    write_synthetic_pbx(pp, sparse.csr_matrix(P_prot), gene_names=prot_names, gene_ids=prot_names)
+    write_synthetic_pbx(
+        pp_q,
+        sparse.csr_matrix(P_prot_q[:, q_perm]),
+        gene_names=[prot_names[i] for i in q_perm],
+        gene_ids=[prot_names[i] for i in q_perm],
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        mp = Fissure("cpu").fit(pp)
+        assert mp._pbx_ref["rep"] == "counts_pca" and mp._pbx_ref["mode"] == "float_impute"
+        assert mp.n_clusters_ == 2
+        pr_self, nov_self = mp.predict_proba(pp)
+        assert np.all(np.isfinite(pr_self)) and np.all(np.isfinite(nov_self))
+        q_lbl = mp.predict(pp_q)
+        pr_q, nov_q = mp.predict_proba(pp_q)
+        assert np.all(np.isfinite(pr_q)) and np.all(np.isfinite(nov_q))
+        assert adjusted_rand_score(np.array([0] * 50 + [1] * 50), q_lbl) > 0.95
+
+
+def test_pbx_td365_within_row_wrap_and_hostile_edge_cases(tmp_path):
+    """TD-365: preserve valid cross-row modular wrap while rejecting within-row wraparound/duplicates + empty/truncated/bad-width/bad-codec edge cases."""
+    from fissure._pbx import _decode_shard, _decompress
+
+    lut = np.array([1.0, 2.0], dtype="<f4")
+
+    # 1. Valid cross-row modular wrap (row 0: [5, 12], row 1: [2, 9] with u16 gap (2-12)&0xFFFF = 65526) MUST SUCCEED!
+    sizes_ok = np.array([2, 2], dtype="<u4")
+    gaps_ok = np.array([5, 7, (2 - 12) & 0xFFFF, 7], dtype="<u2")
+    codes_ok = np.array([0, 1, 0, 1], dtype=np.uint8)
+    raw_ok = _shuffle(sizes_ok) + _shuffle(gaps_ok) + codes_ok.tobytes()
+    s_o, idx_o, val_o = _decode_shard(raw_ok, 2, 4, 2, lut)
+    assert list(s_o) == [2, 2] and list(idx_o) == [5, 12, 2, 9]
+
+    # 2. Hostile WITHIN-ROW u16 wraparound (row 0: gaps=[5, 65535] -> [5, 4]) MUST raise PbxError!
+    sizes_bad = np.array([2, 0], dtype="<u4")
+    gaps_wrap = np.array([5, 0xFFFF], dtype="<u2")
+    codes_2 = np.array([0, 0], dtype=np.uint8)
+    with pytest.raises(PbxError, match="wraparound"):
+        _decode_shard(_shuffle(sizes_bad) + _shuffle(gaps_wrap) + codes_2.tobytes(), 2, 2, 2, lut)
+
+    # 3. Hostile WITHIN-ROW duplicate index (gap == 0) MUST raise PbxError!
+    gaps_dup = np.array([5, 0], dtype="<u2")
+    with pytest.raises(PbxError, match="wraparound"):
+        _decode_shard(_shuffle(sizes_bad) + _shuffle(gaps_dup) + codes_2.tobytes(), 2, 2, 2, lut)
+
+    # 4. Bad index_width (1, 3, 8) and bad codec (99) MUST raise PbxError!
+    for bw in (0, 1, 3, 8):
+        with pytest.raises(PbxError, match="Invalid shard geometry"):
+            _decode_shard(raw_ok, 2, 4, bw, lut)
+    with pytest.raises(PbxError, match="codec"):
+        _decompress(b"abc", 99, 3)
+    with pytest.raises(PbxError, match="Negative raw_size"):
+        _decompress(b"abc", 0, -1)
+
+    # 5. Truncated header file raises PbxError!
+    p_trunc = tmp_path / "trunc.pbx"
+    p_trunc.write_bytes(MAGIC + b"\x00" * 10)
+    with pytest.raises(PbxError, match="Not a PBX"):
+        PbxReader(p_trunc)
+
+    # 6. Empty 0-nnz valid .pbx reads cleanly as empty CSR (0 crashes, 0 warnings)!
+    p_zero = tmp_path / "zero_nnz.pbx"
+    write_synthetic_pbx(p_zero, sparse.csr_matrix((10, 6), dtype=np.float32))
+    with PbxReader(p_zero) as r:
+        C0 = r.read_counts_csr()
+        assert C0.shape == (10, 6) and C0.nnz == 0
+        C0g = r.read_counts_csr(force_gene_fallback=True)
+        assert C0g.shape == (10, 6) and C0g.nnz == 0
+
+    # 7. Negative shard offset/size/raw rejected with PbxError!
+    with pytest.raises(PbxError, match="Negative value"):
+        PbxReader._validate_shard_table(
+            {"start": [0, 4], "offset": [-1], "size": [10], "raw": [10], "values": [1], "crc": [0]},
+            4, "cell",
+        )
+
+
+def test_pbx_v0234_r2_six_fixes_and_block_bounds(tmp_path):
+    """Permanent regression test for all 6 v0.23.4 R2 fixes + negative block offset/size/raw guard."""
+    import typing, warnings
+    import fissure._pbx as _pbx_mod
+    from sklearn.metrics import adjusted_rand_score
+
+    # F6: typing.get_type_hints succeeds on every public function in fissure._pbx
+    for fn_name in (
+        "read_pbx", "is_pbx_source", "fit_pbx_counts_pca", "transform_pbx_counts_pca",
+        "align_pbx_counts_raw", "load_pbx_matrix_with_ref", "load_pbx_matrix",
+        "read_pbx_identity", "check_pbx_latent_compatibility",
+    ):
+        assert isinstance(typing.get_type_hints(getattr(_pbx_mod, fn_name)), dict)
+
+    rng = np.random.default_rng(23402)
+
+    # F1: shared_basis_id declared strictly on blocks['latent'] enables cross-file latent transfer!
+    X1 = np.vstack([rng.normal(-5, 0.5, (100, 6)), rng.normal(5, 0.5, (100, 6))]).astype(np.float32)
+    X2 = np.vstack([rng.normal(-5, 0.5, (60, 6)), rng.normal(5, 0.5, (60, 6))]).astype(np.float32)
+    p1 = tmp_path / "lat_blk_a.pbx"
+    p2 = tmp_path / "lat_blk_b.pbx"
+    write_synthetic_pbx(p1, sparse.csr_matrix((len(X1), 10), dtype=np.float32), latent=X1, latent_block_extra={"shared_basis_id": "shared_block_basis_v1"})
+    write_synthetic_pbx(p2, sparse.csr_matrix((len(X2), 10), dtype=np.float32), latent=X2, latent_block_extra={"shared_basis_id": "shared_block_basis_v1"})
+    with PbxReader(p1) as r1:
+        assert r1.shared_latent_id == "shared_block_basis_v1"
+        # Cleanup #3: negative block offset/size/raw raises PbxError immediately
+        r1.blocks["bad_neg"] = {"name": "bad_neg", "offset": -4, "size": 8, "raw": 8, "codec": 0, "crc": 0, "arrays": []}
+        with pytest.raises(PbxError, match="Negative block geometry"):
+            r1._read_block("bad_neg")
+    m_lat = Fissure("cpu").fit(p1)
+    assert adjusted_rand_score(np.array([0] * 60 + [1] * 60), m_lat.predict(p2)) == 1.0
+
+    # F4: atomic refit preserves self._pbx_ref after failed fit() so cross-file latent still raises ValueError!
+    p_unaligned = tmp_path / "lat_unaligned.pbx"
+    write_synthetic_pbx(p_unaligned, sparse.csr_matrix((80, 10), dtype=np.float32), latent=rng.normal(0, 1, (80, 6)).astype(np.float32))
+    with pytest.raises(ValueError):
+        m_lat.fit(np.array([[np.nan, 1.0], [2.0, 3.0]], dtype=np.float32))
+    assert m_lat._pbx_ref is not None and m_lat._pbx_ref["rep"] == "latent"
+    with pytest.raises(ValueError, match="unaligned coordinate system"):
+        m_lat.predict(p_unaligned)
+
+    # F3: duplicate gene_names with unique gene_ids -> 0.0 self-transfer AND exact permuted cross-file transfer!
+    C_dup = np.vstack([rng.poisson(0.5, (100, 80)), rng.poisson(0.5, (100, 80))]).astype(np.float32)
+    C_dup[:100, :20] += rng.poisson(12.0, (100, 20))
+    C_dup[100:, 20:40] += rng.poisson(12.0, (100, 20))
+    dup_names = [f"DUP_{i % 25}" for i in range(80)]
+    uniq_ids = [f"ENSG{i:06d}" for i in range(80)]
+    p_dup = tmp_path / "dup_genes.pbx"
+    write_synthetic_pbx(p_dup, sparse.csr_matrix(C_dup), gene_names=dup_names, gene_ids=uniq_ids)
+    Z_fit, spec_dup = _pbx_mod.load_pbx_matrix_with_ref(p_dup)
+    Z_self, _ = _pbx_mod.load_pbx_matrix_with_ref(p_dup, pbx_ref=spec_dup)
+    assert float(np.max(np.abs(Z_fit - Z_self))) == 0.0
+    perm = rng.permutation(80)
+    p_dup_q = tmp_path / "dup_genes_perm.pbx"
+    write_synthetic_pbx(p_dup_q, sparse.csr_matrix(C_dup[:, perm]), gene_names=[dup_names[i] for i in perm], gene_ids=[uniq_ids[i] for i in perm])
+    Z_perm, _ = _pbx_mod.load_pbx_matrix_with_ref(p_dup_q, pbx_ref=spec_dup)
+    assert float(np.max(np.abs(Z_fit - Z_perm))) < 1e-5
+
+    # F5: low-D (n_genes <= 50) .pbx with NaNs fits AND predicts cleanly under -W error::RuntimeWarning!
+    X_low = np.vstack([rng.normal(-4, 0.5, (100, 12)), rng.normal(4, 0.5, (100, 12))]).astype(np.float32)
+    X_low[rng.random(X_low.shape) < 0.15] = np.nan
+    p_low = tmp_path / "low_nan.pbx"
+    low_names = [f"L{i}" for i in range(12)]
+    write_synthetic_pbx(p_low, sparse.csr_matrix(X_low), gene_names=low_names, gene_ids=low_names)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        m_low = Fissure("cpu").fit(p_low)
+        assert m_low.n_clusters_ == 2
+        pr_low, nov_low = m_low.predict_proba(p_low)
+        assert np.all(np.isfinite(pr_low)) and np.all(np.isfinite(nov_low))
+
+    # F2: tl.predict counts_raw aligns permuted & differing n_vars queries (ARI == 1.0), AND tl.fissure(high_d, use_rep="X") uses counts_pca!
+    pytest.importorskip("anndata")
+    import fissure.tl as ftl
+    ad_low = ftl.fissure(p_low, device="cpu")
+    p_low_q = tmp_path / "low_nan_perm_extra.pbx"
+    perm12 = rng.permutation(12)
+    X_q = np.hstack([X_low[:, perm12], rng.normal(0, 1, (200, 3)).astype(np.float32)])
+    q_names = [low_names[i] for i in perm12] + ["EXTRA_0", "EXTRA_1", "EXTRA_2"]
+    write_synthetic_pbx(p_low_q, sparse.csr_matrix(X_q), gene_names=q_names, gene_ids=q_names)
+    ad_q = ftl.predict(p_low_q, ad_low, device="cpu")
+    assert adjusted_rand_score(ad_low.obs["fissure"].cat.codes.to_numpy(), ad_q.obs["fissure"].cat.codes.to_numpy()) == 1.0
+    ad_hd_x = ftl.fissure(p_dup, use_rep="X", device="cpu")
+    assert ad_hd_x.uns["fissure"]["pbx_ref"]["rep"] == "counts_pca"
+    ad_hd_q = ftl.predict(p_dup_q, ad_hd_x, device="cpu")
+    assert adjusted_rand_score(ad_hd_x.obs["fissure"].cat.codes.to_numpy(), ad_hd_q.obs["fissure"].cat.codes.to_numpy()) == 1.0

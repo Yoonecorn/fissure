@@ -11,25 +11,27 @@ from typing import Any, Optional, Sequence
 import numpy as np
 
 from . import Fissure, __version__
-from ._pbx import PbxReader, is_pbx_source, load_pbx_matrix
+from ._pbx import PbxReader, is_pbx_source, load_pbx_matrix_with_ref
 
 
-def _load_cli_input(source: str, *, rep: str = "auto") -> tuple[Any, Optional[list[str]]]:
-    """Load an observations-by-features matrix and optional cell barcodes from `.pbx`, `.npy`, `.npz`, or `.h5ad`."""
+def _load_cli_input(
+    source: str, *, rep: str = "auto", pbx_ref: Optional[dict[str, Any]] = None
+) -> tuple[Any, Optional[list[str]], Optional[dict[str, Any]]]:
+    """Load an observations-by-features matrix, optional cell barcodes, and optional `.pbx` spec."""
     if is_pbx_source(source):
         with PbxReader(source) as reader:
-            X = load_pbx_matrix(reader, rep=rep)
+            X, spec = load_pbx_matrix_with_ref(reader, rep=rep, pbx_ref=pbx_ref)
             barcodes = reader.barcodes()
-        return X, barcodes
+        return X, barcodes, spec
 
     low = source.lower()
     if low.endswith(".npy"):
-        return np.load(source, allow_pickle=False), None
+        return np.load(source, allow_pickle=False), None, None
     if low.endswith(".npz"):
         d = np.load(source, allow_pickle=False)
         try:
             key = rep if (rep != "auto" and rep in d) else ("X" if "X" in d else ("X_pca" if "X_pca" in d else d.files[0]))
-            return d[key], None
+            return d[key], None, None
         finally:
             d.close()
     if low.endswith(".h5ad"):
@@ -49,7 +51,7 @@ def _load_cli_input(source: str, *, rep: str = "auto") -> tuple[Any, Optional[li
             X = adata.obsm[rep]
         else:
             raise KeyError(f"Representation {rep!r} not found in {source}.")
-        return X, barcodes
+        return X, barcodes, None
     raise ValueError(f"Unsupported input format for {source!r}; expected .pbx (path or URL), .npy, .npz, or .h5ad.")
 
 
@@ -113,9 +115,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    X, barcodes = _load_cli_input(args.input, rep=args.rep)
     if args.predict_ref is not None:
-        X_ref, _ = _load_cli_input(args.predict_ref, rep=args.rep)
+        X_ref, _, ref_spec = _load_cli_input(args.predict_ref, rep=args.rep)
+        X, barcodes, _ = _load_cli_input(args.input, rep=args.rep, pbx_ref=ref_spec)
         model = Fissure(device=args.device).fit(X_ref)
         probs, novelty = model.predict_proba(X)
         if args.n_clusters is not None:
@@ -126,6 +128,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             conf = np.max(probs, axis=1).astype(np.float32)
         _write_output(args.output, labels, barcodes, confidence=conf, novelty=novelty)
     else:
+        X, barcodes, _ = _load_cli_input(args.input, rep=args.rep)
         model = Fissure(device=args.device).fit(X)
         labels = model.cut(args.n_clusters) if args.n_clusters is not None else model.labels_
         _write_output(args.output, labels, barcodes)

@@ -9,7 +9,16 @@ from typing import Any, Optional
 import numpy as np
 
 from . import _BACKEND, Fissure
-from ._pbx import is_pbx_source, read_pbx
+from ._pbx import (
+    _PBX_PCA_DIM_THRESHOLD,
+    check_pbx_latent_compatibility,
+    fit_pbx_counts_pca,
+    is_pbx_source,
+    read_pbx,
+    read_pbx_identity,
+    align_pbx_counts_raw,
+    transform_pbx_counts_pca,
+)
 from ._provenance import build_provenance
 
 if _BACKEND == "native":
@@ -282,8 +291,63 @@ def fissure(
         compact frozen reference arrays, and (when ``n_candidates > n_clusters``) the site-level sub-canonical merge tree needed for ``fissure.tl.predict()`` after ``write_h5ad()``.
     """
     from_pbx = is_pbx_source(adata)
-    target = read_pbx(adata, as_anndata=True, load_counts=True) if from_pbx else (adata.copy() if copy else adata)
-    source = _representation(target, use_rep)
+    pbx_ref_spec = None
+    if from_pbx:
+        pbx_file_id, pbx_shared_id = read_pbx_identity(adata)
+        target = read_pbx(adata, as_anndata=True, load_counts=True)
+        if ((use_rep is None and "X_latent" not in target.obsm) or use_rep == "X") and target.n_vars > _PBX_PCA_DIM_THRESHOLD and target.n_obs > 2:
+            g_names = list(target.var["gene_name"].astype(str)) if "gene_name" in target.var else [str(v) for v in target.var_names]
+            g_ids = [str(v) for v in target.var_names]
+            Z_pca, pbx_ref_spec = fit_pbx_counts_pca(target.X, g_names, g_ids, file_id=pbx_file_id)
+            target.obsm["X_pca"] = Z_pca
+            source = _representation(target, "X_pca")
+        else:
+            source = _representation(target, use_rep)
+            if source["use_rep"] == "X_latent":
+                pbx_ref_spec = {
+                    "rep": "latent",
+                    "file_id": pbx_file_id,
+                    "shared_latent_id": pbx_shared_id,
+                    "n_features": int(target.obsm["X_latent"].shape[1]),
+                }
+            elif source["use_rep"] == "X":
+                g_names = list(target.var["gene_name"].astype(str)) if "gene_name" in target.var else [str(v) for v in target.var_names]
+                g_ids = [str(v) for v in target.var_names]
+                from scipy import sparse
+
+                X_cur = target.X
+                impute_raw = None
+                if sparse.issparse(X_cur) and X_cur.data.size and not np.isfinite(X_cur.data).all():
+                    M = X_cur.toarray().astype(np.float64)
+                    impute_raw = np.zeros(M.shape[1], dtype=np.float64)
+                    for j in range(M.shape[1]):
+                        fm = np.isfinite(M[:, j])
+                        mu_j = float(M[fm, j].mean()) if fm.any() else 0.0
+                        impute_raw[j] = mu_j
+                        M[~fm, j] = mu_j
+                    target.X = sparse.csr_matrix(M.astype(np.float32))
+                elif not sparse.issparse(X_cur) and not np.isfinite(np.asarray(X_cur)).all():
+                    M = np.asarray(X_cur, dtype=np.float64).copy()
+                    impute_raw = np.zeros(M.shape[1], dtype=np.float64)
+                    for j in range(M.shape[1]):
+                        fm = np.isfinite(M[:, j])
+                        mu_j = float(M[fm, j].mean()) if fm.any() else 0.0
+                        impute_raw[j] = mu_j
+                        M[~fm, j] = mu_j
+                    target.X = M.astype(np.float32)
+                pbx_ref_spec = {
+                    "rep": "counts_raw",
+                    "file_id": pbx_file_id,
+                    "shared_latent_id": "",
+                    "gene_names": np.asarray(g_names, dtype=str),
+                    "gene_ids": np.asarray(g_ids, dtype=str),
+                    "n_features": int(target.n_vars),
+                }
+                if impute_raw is not None:
+                    pbx_ref_spec["impute_mean"] = impute_raw
+    else:
+        target = adata.copy() if copy else adata
+        source = _representation(target, use_rep)
     X = _extract_matrix(target, source)
     model = Fissure(device=device).fit(X)
 
@@ -319,6 +383,8 @@ def fissure(
 
     uns_payload = _pack_model(model)
     uns_payload["params"] = {"device": str(device), **source}
+    if pbx_ref_spec is not None:
+        uns_payload["pbx_ref"] = pbx_ref_spec
 
     lib, lib_source, bad_counts_layer, saw_backed = _extract_library_sizes(target)
     if lib is not None and lib_source is not None:
@@ -498,14 +564,36 @@ def predict(
     ``adata_new.obs[f'{key_added}_novelty']``.
     """
     from_pbx = is_pbx_source(adata_new)
+    q_file_id, q_shared_id = read_pbx_identity(adata_new) if from_pbx else ("", "")
     target = read_pbx(adata_new, as_anndata=True, load_counts=True) if from_pbx else (adata_new.copy() if copy else adata_new)
     model = _reconstruct_predictor(ref, key_ref=key_ref, device=device)
 
+    ref_pbx = getattr(ref, "_pbx_ref", None) if isinstance(ref, Fissure) else ref.uns.get(key_ref, {}).get("pbx_ref")
     if use_rep is None and not isinstance(ref, Fissure):
         source = ref.uns[key_ref]["params"]
     else:
         source = _representation(target, use_rep)
-    X_new = _extract_matrix(target, source)
+
+    if from_pbx and ref_pbx is not None and use_rep is None:
+        rrep = str(ref_pbx.get("rep", ""))
+        if rrep == "latent":
+            if "X_latent" not in target.obsm:
+                raise ValueError("Reference was fitted on PBX 'latent' coordinates, but query .pbx has no 'latent' block.")
+            check_pbx_latent_compatibility(q_file_id, q_shared_id, ref_pbx)
+            X_new = _extract_matrix(target, source)
+        elif rrep == "counts_pca":
+            g_names = list(target.var["gene_name"].astype(str)) if "gene_name" in target.var else [str(v) for v in target.var_names]
+            g_ids = [str(v) for v in target.var_names]
+            X_new = transform_pbx_counts_pca(target.X, g_names, g_ids, ref_pbx, query_file_id=q_file_id)
+            target.obsm["X_pca"] = X_new
+        elif rrep == "counts_raw":
+            g_names = list(target.var["gene_name"].astype(str)) if "gene_name" in target.var else [str(v) for v in target.var_names]
+            g_ids = [str(v) for v in target.var_names]
+            X_new = align_pbx_counts_raw(target.X, g_names, g_ids, ref_pbx, query_file_id=q_file_id)
+        else:
+            X_new = _extract_matrix(target, source)
+    else:
+        X_new = _extract_matrix(target, source)
     pred, conf, novelty, n_cats = model._transfer_cut(X_new, n_clusters)
     target.obs[key_added] = _categorical(pred, n_cats)
     target.obs[f"{key_added}_confidence"] = conf.astype(np.float32)
