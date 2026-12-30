@@ -89,3 +89,15 @@ FISSURE builds an adaptive, reversible contact graph scaled to each point's loca
 - **Mathematical derivation:** [METHOD.md](METHOD.md)
 - **Citation:** See [CITATION.cff](CITATION.cff)
 - **License:** [MIT License](LICENSE)
+
+## Citation
+
+```bibtex
+@software{tarashansky2026fissure,
+  author  = {Tarashansky, Alexander and {OpenEvidence}},
+  title   = {FISSURE: Zero-Tuning Multiscale Statistical-Flow Clustering},
+  year    = {2026},
+  url     = {https://github.com/openevidence/fissure},
+  note    = {Corresponding author: OpenEvidence}
+}
+```
