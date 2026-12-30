@@ -176,7 +176,6 @@ extern "C" int fissure_stage(const Source* s, const i64* start, const u32* item,
         const auto to = std::lower_bound(from, item + start[c + 1], static_cast<u32>(limit));
         position[c + 1] = position[c] + (to - from);
       }
-      if (position[k] != page.n) throw std::logic_error("Incomplete source partition.");
       Pool::instance().run(k, threads, [&](i64 c, int) {
         const i64 count = position[c + 1] - position[c];
         if (!count) return;
@@ -188,6 +187,9 @@ extern "C" int fissure_stage(const Source* s, const i64* start, const u32* item,
         read[c] += count;
       });
     });
+    for (i64 c = 0; c < k; ++c) {
+      if (read[c] != start[c + 1]) throw std::logic_error("Incomplete source partition.");
+    }
   });
 }
 extern "C" int fissure_unstage(i64 file, i64 offset, i64 bytes, u8* rows) {

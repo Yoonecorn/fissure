@@ -501,6 +501,15 @@ class _Blocks:
         self.traces = np.array([part.trace() for part in self.parts])
         self.scatter = _sum_scatter(self.parts, dimension)
 
+    @classmethod
+    def told(cls, told, quotient):
+        """The same for groups known by what ``tell`` gives; enough for their level."""
+        blocks = object.__new__(cls)
+        blocks.quotient, blocks.volume = quotient, np.asarray(quotient.sum(axis=1)).ravel()
+        blocks.counts, blocks.means, error = told
+        blocks.traces = error * np.maximum(1.0, blocks.counts - 1.0) * blocks.counts
+        return blocks
+
     def _groups(self, home):
         """Count, mean, variance, volume and contacts of every group, and the share of every group in its reach.
 

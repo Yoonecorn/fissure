@@ -8,8 +8,10 @@ namespace fissure {
 
 enum Dtype : i32 { kF32 = 0, kF64, kI8, kU8, kI16, kU16, kI32, kU32, kI64, kU64 };
 
-// Marks an index into the source's own table instead of the caller's matrix.
-constexpr u32 kOwn = u32{1} << 31;
+// From here on an index counts rows of the source's own table instead of the
+// caller's matrix. The table has at most one row for each of 2^16 sites, so
+// the last values of the type suffice and every other one can name a row.
+constexpr u32 kOwn = ~u32{0} - 0xFFFF;
 
 struct Source {
   // Dense: data + strides in bytes. Compressed rows: ptr / col / data.
@@ -59,8 +61,8 @@ inline void load_sparse(const Source& s, i64 i, double* out) {
 
 inline void load_raw(const Source& s, i64 i, double* out) {
   if (s.index) i = s.index[i];
-  if (i & kOwn) {
-    std::copy_n(s.table + (i ^ kOwn) * s.d, s.d, out);
+  if (i >= kOwn) {
+    std::copy_n(s.table + (i - kOwn) * s.d, s.d, out);
     return;
   }
 #define FISSURE_CASE(code, type) \
@@ -101,8 +103,8 @@ inline void follow(const u32* table, i64* at, i64 count) {
 // Ask for the first lines of a dense row; the processor fetches the others.
 inline void ask(const Source& s, i64 i) {
   if (s.index) i = s.index[i];
-  const bool own = i & kOwn;
-  const char* row = own ? reinterpret_cast<const char*>(s.table + (i ^ kOwn) * s.d) : static_cast<const char*>(s.data) + i * s.row_stride;
+  const bool own = i >= kOwn;
+  const char* row = own ? reinterpret_cast<const char*>(s.table + (i - kOwn) * s.d) : static_cast<const char*>(s.data) + i * s.row_stride;
   const i64 bytes = std::min<i64>(s.d * (own ? i64{8} : s.col_stride), 512);
   for (i64 b = 0; b < bytes; b += 64) __builtin_prefetch(row + b);
 }
@@ -198,7 +200,7 @@ class Gauge {
   void stand(i64 i) { raw_ ? load_raw(*from_, i, x_.data()) : load_normalized(*from_, i, x_.data()); }
   double operator()(i64 j) {
     const i64 d = to_->d, i = to_->index ? static_cast<i64>(to_->index[j]) : j;
-    if (raw_ && (i & kOwn)) return detail::gap(x_.data(), to_->table + (i ^ kOwn) * d, d, inverse_);
+    if (raw_ && i >= kOwn) return detail::gap(x_.data(), to_->table + (i - kOwn) * d, d, inverse_);
     const char* row = static_cast<const char*>(to_->data) + i * to_->row_stride;
     if (kind_ == 1) return detail::gap(x_.data(), reinterpret_cast<const float*>(row), d, inverse_);
     if (kind_ == 2) return detail::gap(x_.data(), reinterpret_cast<const double*>(row), d, inverse_);

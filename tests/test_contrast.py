@@ -10,6 +10,15 @@ import pytest
 from fissure._stats import _Moments, _contrasts, _direction, _one_mode, _spread_distance
 
 
+def _compiled():
+    """The compiled counterpart of the module under test, where the library was built."""
+    try:
+        from fissure._native import _stats
+    except ImportError:
+        pytest.skip("needs the compiled library")
+    return _stats
+
+
 def _mk_moments(rows: np.ndarray, idx: int = 0) -> _Moments:
     mean = rows.mean(axis=0)
     diff = rows - mean
@@ -132,7 +141,7 @@ def test_innovation_and_frame_match_dense_matrices(backend, seed, k, d, pieces):
     volume = link.sum(1)
     owner = np.arange(len(x))
     if backend == "native":
-        native = pytest.importorskip("fissure._native._stats")
+        native = _compiled()
         from fissure._native import _support
 
         rows = _support.Rows(x, None, False, pages=False)
@@ -199,7 +208,7 @@ def _blocks(backend, x, block, link):
     from scipy import sparse
 
     if backend == "native":
-        native = pytest.importorskip("fissure._native._stats")
+        native = _compiled()
         from fissure._native import _support
 
         rows = _support.Rows(x, None, False, pages=False)

@@ -12,9 +12,7 @@ from . import _BACKEND, Fissure
 from ._pbx import (
     _PBX_PCA_DIM_THRESHOLD,
     check_pbx_latent_compatibility,
-    _is_backed_matrix,
     fit_pbx_counts_pca,
-    fit_streamed_counts_pca,
     is_pbx_source,
     read_pbx,
     read_pbx_identity,
@@ -276,6 +274,37 @@ def _depth_association(model: Fissure, lib: np.ndarray, source: str) -> dict:
     }
 
 
+def _is_count_table(mat: Any) -> bool:
+    """Whether every value is a non-negative whole number, read in slabs up to the first one that is not."""
+    held = getattr(mat, "data", None) if hasattr(mat, "tocsr") and hasattr(mat, "nnz") else None
+    if isinstance(held, np.ndarray):
+        mat = held[:, None]
+    for start in range(0, mat.shape[0], 4096 if held is None else 1 << 20):
+        part = mat[start : start + (4096 if held is None else 1 << 20)]
+        part = part.data if hasattr(part, "tocsr") else np.asarray(part)
+        if part.size and not (np.isfinite(part).all() and part.min() >= 0 and np.array_equal(part, np.trunc(part))):
+            return False
+    return True
+
+
+def _reads_counts(adata: Any, use_rep: Optional[str]) -> bool:
+    """Whether the matrix to cluster is a wide table of genes that first needs its principal components.
+
+    A table that is only the fallback always does. One that ``use_rep="X"`` names
+    is taken as it is, unless it holds raw counts: their distances mostly tell
+    how deeply each cell was sequenced. In memory and on disk alike.
+    """
+    if getattr(adata, "n_vars", 0) <= _PBX_PCA_DIM_THRESHOLD or getattr(adata, "n_obs", 0) <= 2:
+        return False
+    return _representation(adata, use_rep).get("use_rep") == "X" and (use_rep is None or _is_count_table(adata.X))
+
+
+def _counts_pca(adata: Any):
+    """Principal components of the genes of ``adata.X``, and what it takes to place other cells among them."""
+    ids = [str(v) for v in adata.var_names]
+    return fit_pbx_counts_pca(adata.X, list(adata.var["gene_name"].astype(str)) if "gene_name" in adata.var else ids, ids)
+
+
 def _is_backed_readonly(adata: Any) -> bool:
     if is_pbx_source(adata) or not getattr(adata, "isbacked", False):
         return False
@@ -421,7 +450,9 @@ def fissure(
     """
     Cluster an AnnData matrix without choosing a resolution.
 
-    An explicit ``use_rep`` selects ``X`` or an ``obsm`` entry in full.
+    An explicit ``use_rep`` selects ``X`` or an ``obsm`` entry in full. Where
+    ``X`` holds raw counts of many genes, its normalized principal components
+    are clustered instead, whether it is in memory or on disk.
     Otherwise use the layer or embedding and component count recorded by
     Scanpy's neighbors, then ``X_pca`` or ``X``. Fit a new graph from the
     matrix; no Scanpy distances or connectivities enter the fit.
@@ -493,16 +524,13 @@ def fissure(
                     pbx_ref_spec["impute_mean"] = impute_raw
     else:
         if copy and getattr(adata, "isbacked", False) and obsp is None and adjacency is None and restrict_to is None:
-            src_pre = _representation(adata, use_rep)
-            if src_pre.get("use_rep") == "X" and getattr(adata, "n_vars", 0) > _PBX_PCA_DIM_THRESHOLD and getattr(adata, "n_obs", 0) > 2:
+            if _reads_counts(adata, use_rep):
                 import anndata as _ad
-                g_names = list(adata.var["gene_name"].astype(str)) if "gene_name" in adata.var else [str(v) for v in adata.var_names]
-                g_ids = [str(v) for v in adata.var_names]
-                Z_stream, _ = fit_streamed_counts_pca(adata.X, g_names, g_ids)
+                Z_pca, pbx_ref_spec = _counts_pca(adata)
                 obsm_light = {k: np.asarray(adata.obsm[k]) for k in adata.obsm.keys()}
-                obsm_light["X_pca"] = Z_stream
+                use_rep = "X_pca" if "X_pca" not in obsm_light else "X_counts_pca"
+                obsm_light[use_rep] = Z_pca
                 target = _ad.AnnData(obs=adata.obs.copy(), var=adata.var.copy(), obsm=obsm_light)
-                use_rep = "X_pca"
             else:
                 target = adata.to_memory()
         else:
@@ -527,9 +555,8 @@ def fissure(
             else:
                 sub_adata = target[mask].copy()
                 src_sub = _representation(sub_adata, use_rep)
-                if use_rep is None and src_sub.get("use_rep") == "X" and getattr(sub_adata, "n_vars", 0) > _PBX_PCA_DIM_THRESHOLD and getattr(sub_adata, "n_obs", 0) > 2:
-                    g_names = [str(v) for v in sub_adata.var_names]
-                    X_sub, _ = fit_pbx_counts_pca(sub_adata.X, g_names, g_names)
+                if _reads_counts(sub_adata, use_rep):
+                    X_sub, _ = _counts_pca(sub_adata)
                 else:
                     X_sub = _extract_matrix(sub_adata, src_sub)
                 sub_model = Fissure(device=device, n_threads=n_threads).fit(X_sub)
@@ -574,16 +601,11 @@ def fissure(
             return target if copy else None
 
         source = _representation(target, use_rep)
-        _n_obs = getattr(target, "n_obs", target.X.shape[0] if getattr(target, "X", None) is not None else 0)
-        _n_vars = getattr(target, "n_vars", target.X.shape[1] if getattr(target, "X", None) is not None else 0)
         if use_rep is None and source.get("use_rep") == "X":
             _guard_backed_readonly(target, copy, matrix=target.X)
-        if use_rep is None and source.get("use_rep") == "X" and _n_vars > _PBX_PCA_DIM_THRESHOLD and _n_obs > 2:
-            g_names = list(target.var["gene_name"].astype(str)) if "gene_name" in target.var else [str(v) for v in target.var_names]
-            g_ids = [str(v) for v in target.var_names]
-            Z_pca, _ = fit_pbx_counts_pca(target.X, g_names, g_ids)
-            target.obsm["X_pca"] = Z_pca
-            source = {"use_rep": "X_pca"}
+        if _reads_counts(target, use_rep):
+            source = {"use_rep": "X_pca" if "X_pca" not in target.obsm else "X_counts_pca"}
+            target.obsm[source["use_rep"]], pbx_ref_spec = _counts_pca(target)
         pbx_uns = target.uns.get("pbx") if isinstance(target.uns, dict) else None
         if isinstance(pbx_uns, dict) and pbx_uns.get("file_id") and source["use_rep"] == "X_latent":
             pbx_ref_spec = {
@@ -832,7 +854,7 @@ def predict(
             raise ValueError("Reference was fitted on PBX 'latent' coordinates, but query has no 'X_latent' representation.")
         check_pbx_latent_compatibility(q_file_id, q_shared_id, ref_pbx)
         X_new = _extract_matrix(target, source)
-    elif from_pbx and ref_pbx is not None and use_rep is None:
+    elif ref_pbx is not None and use_rep is None and (from_pbx or str(ref_pbx.get("rep", "")) == "counts_pca" and source.get("use_rep") not in target.obsm):
         rrep = str(ref_pbx.get("rep", ""))
         if rrep == "latent":
             if "X_latent" not in target.obsm:
@@ -843,7 +865,7 @@ def predict(
             g_names = list(target.var["gene_name"].astype(str)) if "gene_name" in target.var else [str(v) for v in target.var_names]
             g_ids = [str(v) for v in target.var_names]
             X_new = transform_pbx_counts_pca(target.X, g_names, g_ids, ref_pbx, query_file_id=q_file_id)
-            target.obsm["X_pca"] = X_new
+            target.obsm["X_counts_pca" if source.get("use_rep") == "X_counts_pca" else "X_pca"] = X_new
         elif rrep == "counts_raw":
             g_names = list(target.var["gene_name"].astype(str)) if "gene_name" in target.var else [str(v) for v in target.var_names]
             g_ids = [str(v) for v in target.var_names]

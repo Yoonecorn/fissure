@@ -6,10 +6,9 @@
 
 No result is typed in by hand. Every number is read from these files, and a result given in two of them must agree:
 
-* v0240_bench.json                   the metrics file of this release
 * final_scorecard.json               this release's scorecard (accuracy and time per dataset, largest fits)
 * baselines_dev.json                 Leiden, PhenoGraph and HDBSCAN on the five datasets the scorecard has no baselines for
-* v0240_r2_l4_paired_receipt.json    time and memory of the 1M, 10M and grouped 40M fits on one L4 GPU
+* the file given with --metrics      optional: the metrics of this release, checked against the scorecard
 
 Each title and note is a statement about the data, so each is checked with claim() before it is drawn: if new
 numbers make one untrue, the script stops instead of drawing it. The values drawn are also written to
@@ -135,27 +134,26 @@ def load(metrics_path=None, receipt_path=None):
     for key in ("atlas_1M_20cls_rare", "atlas_10M_20cls_rare"):
         s = mega[key]
         add("l4", s["n"], s["d"], s["k_pred"], s["wall_s"], s["host_rss_mib"] / 1024.0, s["vram_gib"], s["ari"], f"final_scorecard.json megascale.{key}")
-    g40 = score["v0260_l4_hard8gib"]["40M_x_50_3cls"]
-    connected = score["v0230_l4_hard8gib"]["head_40m"]
-    add("l4", g40["n"], g40["d"], connected["k"], connected["wall_s"], connected["host_mb"] / 1024.0, connected["peak_vram_mb"] / 1024.0, None,
-        "final_scorecard.json v0230_l4_hard8gib.head_40m")
-    add("l4", g40["n"], g40["d"], g40["K"], g40["wall_s"], g40["vmhwm_gib"], g40["vram_gib"], None, "final_scorecard.json v0260_l4_hard8gib.40M_x_50_3cls")
-    [(key, r)] = [(k, v) for k, v in score["v0200_l4_hard8gib"].items() if k.startswith("150M")]
+    small = score["v0270_l4_hard8gib"]
+    for key in ("40M_x_50_null", "40M_x_50_3cls"):
+        s = small[key]
+        add("l4", s["n"], s["d"], s["K"], s["wall_s"], s["vmhwm_gib"], s["vram_gib"], None, f"final_scorecard.json v0270_l4_hard8gib.{key}")
+    [(key, r)] = [(k, v) for k, v in small.items() if k.startswith("150M")]
     n150, d150, g150 = (int(v) for v in re.fullmatch(r"(\d+)M_x_(\d+)_(\d+)cls", key).groups())
     assert r["K"] == g150
     add("l4", n150 * 10 ** 6, d150, r["K"], r["wall_s"], r["vmhwm_gib"], r["vram_gib"], 1.0 if r["exact_ari1"] else None,
-        f"final_scorecard.json v0200_l4_hard8gib.{key}")
-    cpu = score["v0230_paired_1M_x_32"]["cpu_head"]
+        f"final_scorecard.json v0270_l4_hard8gib.{key}")
+    cpu = score["v0270_1M_x_32_cpu_4vcpu"]
     for q, g in (("null", 1), ("rare20", 20)):
         assert cpu[f"1m_{q}_k"] == g
-        add("cpu", null["n"], null["d"], g, cpu[f"1m_{q}_s"], cpu["vmhwm_gb"], None, None, f"final_scorecard.json v0230_paired_1M_x_32.cpu_head.1m_{q}")
+        add("cpu", null["n"], null["d"], g, cpu[f"1m_{q}_s"], cpu["vmhwm_gb"], None, None, f"final_scorecard.json v0270_1M_x_32_cpu_4vcpu.1m_{q}")
 
     stab = score["fig2_stability"]
     placed = {k: {"full": real[k]["ari"], "new": M.get(f"predict.{k}_80_20_test_ari", stab["placed_80_20"][k]["new"]),
                   "seconds": M.get(f"predict.{k}_80_20_warm_pred_s", stab["placed_80_20"][k]["seconds"])}
               for k, _ in HELD_POINTS}
     novel = {k: M.get(k, stab["novel_ood_auroc"][k]) for k, _ in HELD_CLASSES}
-    limit = int(score["v0200_l4_hard8gib"]["cg_limit_bytes"]) / 2 ** 30
+    limit = int(small["cg_limit_bytes"]) / 2 ** 30
     real_peak = M.get("scale.readme9_cpu_vmhwm_gb", stab["readme9_cpu_vmhwm_gb"])
     return dict(real=real, big=big, real_peak=real_peak, limit=limit, placed=placed, novel=novel)
 
@@ -341,7 +339,7 @@ def plate(D, path):
 def record(D):
     """What was drawn, in the units it was drawn in."""
     return {
-        "A_seconds": {"real_datasets_8_vcpus": {k: {"points": r["n"], "FISSURE": r["seconds"], **r["others"], "source": r["source"]} for k, r in D["real"].items()},
+        "A_seconds": {"real_datasets_4_vcpus": {k: {"points": r["n"], "FISSURE": r["seconds"], **r["others"], "source": r["source"]} for k, r in D["real"].items()},
                       "large": [{q: r[q] for q in ("where", "n", "d", "groups", "seconds", "ari", "source")} for r in D["big"]]},
         "B_host_gib": {"real_datasets_peak": D["real_peak"], "limit": D["limit"],
                        "large": [{"where": r["where"], "n": r["n"], "d": r["d"], "groups": r["groups"], "host_gib": round(r["host"], 3), "table_gib": round(r["table"], 3),

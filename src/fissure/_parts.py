@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import heapq
 import math
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -200,6 +201,64 @@ def grain(own, others):
     p_clk = min(n_own - 1, math.ceil(2.0 * math.log(n_own)))
     m_clk = n_own * (n_own - 1) // 2
     return _common_time(distant, 0.5 * n_own * own.error, p_clk, m_clk)
+
+
+def doubled(sites, places, capacity):
+    """Which groups a fit of their own would show at twice the resolution or more.
+
+    ``sites`` and ``places`` count what the packed table spends on every group
+    and what the group takes up. A table of its own has one site per place, up
+    to its capacity. A group that gains less than a doubling is already seen
+    nearly as well as it can be, and as every pass at least doubles the
+    resolution, the number of passes over any row is at most the binary
+    logarithm of the places per site that the first one began with.
+    """
+    return np.minimum(places, capacity) >= 2 * np.asarray(sites)
+
+
+def places(rows, count, spread):
+    """At most how many places the ``rows`` of every site take up.
+
+    A site was made of ``count`` rows. Without a ``spread`` they are copies of
+    one row, and a finer table shows them at one place as well.
+    """
+    if spread is None:
+        return np.ones(len(rows), dtype=np.int64)
+    return np.where((spread > 0.0) | (np.asarray(count) == 1), rows, 1)
+
+
+def keep_all(proposal, owner, rows, sites):
+    """Rows of every site after some ``rows`` have left ``sites`` for others, with every proposed group still there.
+
+    A row at a border may follow its neighbours into another group, but the
+    group was found on the evidence of all of its rows. If the last of them
+    would leave, all go back.
+    """
+    while True:
+        held = np.bincount(owner, minlength=len(proposal)).astype(np.int64)
+        gone = np.bincount(proposal, weights=held) == 0
+        if not gone.any():
+            return held
+        back = gone[proposal[sites]]
+        owner[rows[back]] = sites[back]
+
+
+def within(own, proposal, merges):
+    """The proposals of the sites of one leaf, and the merges that made them one."""
+    ids, fine = np.unique(proposal[own], return_inverse=True)
+    first = int(proposal.max()) + 1
+    at, out = {int(i): t for t, i in enumerate(ids)}, []
+    for t, (i, j, margin) in enumerate(merges):
+        if i in at and j in at:
+            at[first + t] = len(ids) + len(out)
+            out.append((at[i], at[j], margin))
+    return fine.astype(np.int32), out
+
+
+def whole(parts):
+    """Rows, mean and its expected squared error of all parts together."""
+    count, centre, error = functools.reduce(lambda a, b: _union(*a, *b), zip(*tell(parts)))
+    return SimpleNamespace(count=count, centre=centre, error=error)
 
 
 def names(families):

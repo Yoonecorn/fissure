@@ -35,7 +35,7 @@
           "nmi": 0.7427,
           "noise_frac": 0.0,
           "rare_f1": 0.8043,
-          "time_s": 4.14,
+          "time_s": 5.73,
           "macro_f1": 0.6903,
           "k": 45
         },
@@ -126,7 +126,7 @@
           "nmi": 0.6941,
           "noise_frac": 0.0,
           "rare_f1": 0.4325,
-          "time_s": 2.07,
+          "time_s": 2.8,
           "macro_f1": 0.5974,
           "k": 39
         },
@@ -217,7 +217,7 @@
           "nmi": 0.427,
           "noise_frac": 0.0,
           "rare_f1": 0.0216,
-          "time_s": 0.21,
+          "time_s": 0.34,
           "macro_f1": 0.2804,
           "k": 4
         },
@@ -308,7 +308,7 @@
           "nmi": 0.9191,
           "noise_frac": 0.0,
           "rare_f1": 0.9286,
-          "time_s": 0.17,
+          "time_s": 0.24,
           "macro_f1": 0.9546,
           "k": 8
         },
@@ -389,7 +389,7 @@
       "true_K": 8
     }
   },
-  "date": "2026-12-29",
+  "date": "2026-12-30",
   "dev_fissure_cpu": {
     "fmnist_70k": {
       "ari": 0.4452,
@@ -397,7 +397,7 @@
       "k_pred": 11,
       "nmi": 0.6591,
       "noise_frac": 0.0,
-      "time_s": 6.8,
+      "time_s": 17.55,
       "macro_f1": 0.6102,
       "k": 11
     },
@@ -408,7 +408,7 @@
       "nmi": 0.5996,
       "noise_frac": 0.0,
       "rare_f1": 0.3018,
-      "time_s": 6.78,
+      "time_s": 12.8,
       "macro_f1": 0.3132,
       "k": 58
     },
@@ -430,7 +430,7 @@
       "nmi": 0.8361,
       "noise_frac": 0.0,
       "rare_f1": 0.6073,
-      "time_s": 2.76,
+      "time_s": 4.45,
       "macro_f1": 0.6878,
       "k": 32
     },
@@ -441,7 +441,7 @@
       "nmi": 0.6964,
       "noise_frac": 0.0,
       "rare_f1": 0.7281,
-      "time_s": 3.52,
+      "time_s": 6.12,
       "macro_f1": 0.6006,
       "k": 41
     },
@@ -451,7 +451,7 @@
       "k_pred": 10,
       "nmi": 0.9059,
       "noise_frac": 0.0,
-      "time_s": 5.91,
+      "time_s": 16.96,
       "macro_f1": 0.9621,
       "k": 10
     },
@@ -699,23 +699,23 @@
     "atlas_10M_20cls_rare": {
       "ari": 1.0,
       "d": 32,
-      "host_rss_mib": 4057.06,
+      "host_rss_mib": 4061.53,
       "k_pred": 20,
       "n": 10000000,
       "rare_f1": 1.0,
-      "vram_gib": 1.4,
-      "wall_s": 46.5,
+      "vram_gib": 1.45,
+      "wall_s": 46.78,
       "gpu": "NVIDIA L4 24 GB"
     },
     "atlas_1M_20cls_rare": {
       "ari": 1.0,
       "d": 32,
-      "host_rss_mib": 1578.12,
+      "host_rss_mib": 1579.62,
       "k_pred": 20,
       "n": 1000000,
       "rare_f1": 1.0,
-      "vram_gib": 0.76,
-      "wall_s": 30.04,
+      "vram_gib": 0.75,
+      "wall_s": 29.12,
       "gpu": "NVIDIA L4 24 GB"
     },
     "connected_100M_50_l4_3rep": {
@@ -750,29 +750,29 @@
     "atlas_10M_20cls_rare": {
       "ari": 1.0,
       "d": 32,
-      "host_rss_mib": 4057.06,
+      "host_rss_mib": 4061.53,
       "k": 20,
       "n": 10000000,
       "peak_vram_gib": 2.34,
       "rare_f1": 1.0,
       "time_s": 13.51,
       "gpu_note": "v0.16.0 H100 reference; v0.23.0 paired NVIDIA L4 measurement (59.25 s, 1.29 GiB VRAM) is recorded in megascale.atlas_10M_20cls_rare",
-      "wall_s": 46.5,
-      "peak_rss_gib": 3.96,
-      "vram_gib": 1.4
+      "wall_s": 46.78,
+      "peak_rss_gib": 3.97,
+      "vram_gib": 1.45
     },
     "atlas_1M_20cls_rare": {
       "ari": 1.0,
       "d": 32,
-      "host_rss_mib": 1578.12,
+      "host_rss_mib": 1579.62,
       "k": 20,
       "n": 1000000,
       "peak_vram_gib": 1.51,
       "rare_f1": 1.0,
       "time_s": 5.24,
-      "wall_s": 30.04,
+      "wall_s": 29.12,
       "peak_rss_gib": 1.54,
-      "vram_gib": 0.76
+      "vram_gib": 0.75
     },
     "nested_10M_24cls": {
       "d": 32,
@@ -786,14 +786,14 @@
     },
     "null_1M_32d": {
       "d": 32,
-      "host_rss_mib": 809.04,
+      "host_rss_mib": 810.07,
       "k": 1,
       "n": 1000000,
       "peak_vram_gib": 0.91,
       "time_s": 1.61,
-      "wall_s": 4.83,
+      "wall_s": 4.71,
       "k_pred": 1,
-      "vram_gib": 0.59
+      "vram_gib": 0.58
     }
   },
   "online_predict_and_ood": {
@@ -906,18 +906,19 @@
       "min_k": 8
     }
   },
-  "version": "0.26.0",
+  "version": "0.27.0",
   "accuracy_measured_on": {
-    "dev_fissure_cpu": "0.26.0",
+    "dev_fissure_cpu": "0.27.0",
     "dev_fissure_gpu": "0.19.2 or earlier",
-    "blind_holdout.fissure_cpu": "0.26.0",
+    "blind_holdout.fissure_cpu": "0.27.0",
     "blind_holdout.fissure_gpu": "0.19.2 or earlier",
     "hierarchy_consistency": "0.23.0",
-    "megascale.atlas_1M_20cls_rare": "0.26.0",
-    "megascale.atlas_10M_20cls_rare": "0.26.0",
-    "megascale_gpu.null_1M_32d": "0.26.0",
+    "megascale.atlas_1M_20cls_rare": "0.27.0",
+    "megascale.atlas_10M_20cls_rare": "0.27.0",
+    "megascale_gpu.null_1M_32d": "0.27.0",
     "external_validation.trachea_gse103354": "0.23.0",
-    "note": "Every open benchmark panel was live-measured on v0.26.0 (4-vCPU Spot and NVIDIA L4 GPU) with bit-exact parity across all 26 real atlases."
+    "dev_fissure_cpu.rare_extreme_50k": "0.26.0",
+    "note": "Run on 0.27.0: the nine real tables, the six tables without groups, the 17 open single-cell sets, and the 1M, 10M, 40M and 150M tables. The other simulated tables of dev_fissure_cpu have at most 65,536 rows and are carried over from 0.26.0; labels at that size did not change in any table run on both versions."
   },
   "open17_v0170": {
     "composite": 0.783219,
@@ -1565,46 +1566,247 @@
     }
   },
   "fig2_stability": {
-    "readme9_cpu_vmhwm_gb": 0.4399,
+    "readme9_cpu_vmhwm_gb": 0.4411,
     "placed_80_20": {
       "pbmc3k": {
         "new": 0.884,
-        "seconds": 0.0089
+        "seconds": 0.0098
       },
       "mnist_70k": {
         "new": 0.935905,
-        "seconds": 1.0423
+        "seconds": 1.2464
       },
       "hydra_22k": {
         "new": 0.6481,
-        "seconds": 0.1494
+        "seconds": 0.1841
       },
       "human_lung": {
         "new": 0.5561,
-        "seconds": 0.2844
+        "seconds": 0.2908
       },
       "fmnist_70k": {
         "new": 0.4479,
-        "seconds": 0.728
+        "seconds": 1.1413
       },
       "immune_33k": {
         "new": 0.4289,
-        "seconds": 0.3942
+        "seconds": 0.512
       },
       "heart_60k": {
         "new": 0.231121,
-        "seconds": 1.0454
+        "seconds": 1.7161
       }
     },
     "novel_ood_auroc": {
       "predict.pbmc3k_ood_auroc": 0.9995,
-      "predict.hydra_22k_last2_ood_auroc": 0.9698,
+      "predict.hydra_22k_last2_ood_auroc": 0.9697,
       "predict.hydra_22k_5split_ood_auroc": 0.8368,
-      "predict.mnist_70k_4split_ood_auroc": 0.9399,
+      "predict.mnist_70k_4split_ood_auroc": 0.94,
       "predict.immune_33k_ood_auroc": 0.9265,
       "open17.ood_5pair_auroc": 0.850042,
       "predict.ood_5pair_80_20_auroc": 0.780292,
       "predict.human_lung_ood_auroc": 0.7527
+    }
+  },
+  "open17_v0270": {
+    "composite": 0.793173,
+    "mean_ari": 0.768501,
+    "mean_nmi": 0.806985,
+    "mean_macro_f1": 0.804033,
+    "mean_rare_f1": 0.597918,
+    "mean_k_error": 0.331963,
+    "l4_gpu_total_wall_s": 61.0,
+    "l4_gpu_vmhwm_mb": 691.25,
+    "cuda_eq_cpu_17_of_17": true,
+    "rare_5sets": {
+      "macosko2015_retina": 0.312891,
+      "davie2018_drosophila_57k": 0.420901,
+      "zheng2017_pbmc68k": 0.414293,
+      "zheng_facs_rare_0p2pct": 0.876263,
+      "zheng_facs_rare_0p5pct": 0.965241
+    },
+    "cpu_4vcpu_total_wall_s": 65.903,
+    "cpu_4vcpu_vmhwm_mb": 437.6,
+    "l4_gpu_vram_mb": 358.0,
+    "version": "0.27.0",
+    "previous_version": "0.26.0",
+    "base_version": "0.26.0",
+    "label_diffs_vs_v0260": 0
+  },
+  "v0270_l4_hard8gib": {
+    "cg_limit_bytes": 8589934592,
+    "40M_x_50_3cls": {
+      "n": 40000000,
+      "d": 50,
+      "K": 3,
+      "wall_s": 128.56,
+      "vmhwm_gib": 3.1647,
+      "vram_gib": 8.18,
+      "counts": [
+        38000000,
+        1000000,
+        1000000
+      ]
+    },
+    "40M_x_50_null": {
+      "n": 40000000,
+      "d": 50,
+      "K": 1,
+      "wall_s": 49.84,
+      "vmhwm_gib": 3.0198,
+      "vram_gib": 8.54
+    },
+    "150M_x_50_40cls": {
+      "K": 40,
+      "exact_ari1": true,
+      "wall_s": 876.6,
+      "write_s": 187.11,
+      "vmhwm_gib": 6.259,
+      "vram_gib": 11.48
+    }
+  },
+  "v0270_1M_x_32_cpu_4vcpu": {
+    "1m_null_k": 1,
+    "1m_null_s": 22.905,
+    "1m_rare20_k": 20,
+    "1m_rare20_s": 78.559,
+    "vmhwm_gb": 0.7491
+  },
+  "large_atlases_v0270": {
+    "source": "Six public CELLxGENE atlases, every cell kept, normalized and reduced to 50 principal components; 4 vCPUs.",
+    "atlases": {
+      "Human S1 cortex": {
+        "cells": 153159,
+        "types": 18,
+        "v0.26.0": {
+          "k": 43,
+          "ari": 0.33766,
+          "nmi": 0.74523,
+          "macro_f1": 0.84892,
+          "rare_f1": 0.85596,
+          "seconds": 15.3,
+          "host_mib": 460.1
+        },
+        "v0.27.0": {
+          "k": 49,
+          "ari": 0.25927,
+          "nmi": 0.71831,
+          "macro_f1": 0.84096,
+          "rare_f1": 0.85596,
+          "seconds": 22.5,
+          "host_mib": 462.4
+        }
+      },
+      "Human skin": {
+        "cells": 195739,
+        "types": 20,
+        "v0.26.0": {
+          "k": 54,
+          "ari": 0.47845,
+          "nmi": 0.7209,
+          "macro_f1": 0.5576,
+          "rare_f1": 0.50247,
+          "seconds": 16.3,
+          "host_mib": 456.5
+        },
+        "v0.27.0": {
+          "k": 59,
+          "ari": 0.47447,
+          "nmi": 0.71886,
+          "macro_f1": 0.55317,
+          "rare_f1": 0.50247,
+          "seconds": 25.3,
+          "host_mib": 519.8
+        }
+      },
+      "Human airway": {
+        "cells": 236977,
+        "types": 40,
+        "v0.26.0": {
+          "k": 132,
+          "ari": 0.28879,
+          "nmi": 0.53018,
+          "macro_f1": 0.39363,
+          "rare_f1": 0.3446,
+          "seconds": 25.5,
+          "host_mib": 476.4
+        },
+        "v0.27.0": {
+          "k": 187,
+          "ari": 0.2834,
+          "nmi": 0.52601,
+          "macro_f1": 0.42246,
+          "rare_f1": 0.3892,
+          "seconds": 40.6,
+          "host_mib": 537.7
+        }
+      },
+      "Human bone marrow": {
+        "cells": 263159,
+        "types": 40,
+        "v0.26.0": {
+          "k": 77,
+          "ari": 0.2505,
+          "nmi": 0.56422,
+          "macro_f1": 0.41171,
+          "rare_f1": 0.41196,
+          "seconds": 17.0,
+          "host_mib": 472.9
+        },
+        "v0.27.0": {
+          "k": 93,
+          "ari": 0.25144,
+          "nmi": 0.56753,
+          "macro_f1": 0.41231,
+          "rare_f1": 0.41073,
+          "seconds": 27.9,
+          "host_mib": 570.9
+        }
+      },
+      "Mouse retina": {
+        "cells": 330930,
+        "types": 27,
+        "v0.26.0": {
+          "k": 101,
+          "ari": 0.54709,
+          "nmi": 0.79798,
+          "macro_f1": 0.66944,
+          "rare_f1": 0.60004,
+          "seconds": 25.4,
+          "host_mib": 497.4
+        },
+        "v0.27.0": {
+          "k": 115,
+          "ari": 0.54397,
+          "nmi": 0.79515,
+          "macro_f1": 0.66886,
+          "rare_f1": 0.59959,
+          "seconds": 42.6,
+          "host_mib": 620.2
+        }
+      },
+      "Human intestine": {
+        "cells": 428469,
+        "types": 85,
+        "v0.26.0": {
+          "k": 113,
+          "ari": 0.23967,
+          "nmi": 0.60584,
+          "macro_f1": 0.24855,
+          "rare_f1": 0.1922,
+          "seconds": 25.7,
+          "host_mib": 626.5
+        },
+        "v0.27.0": {
+          "k": 170,
+          "ari": 0.23681,
+          "nmi": 0.60582,
+          "macro_f1": 0.26844,
+          "rare_f1": 0.21908,
+          "seconds": 55.5,
+          "host_mib": 625.4
+        }
+      }
     }
   }
 }

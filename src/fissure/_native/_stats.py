@@ -405,6 +405,15 @@ class _Blocks:
         self.traces = np.array([part.trace for part in parts])
         self.scatter = x.pooled(parts)
 
+    @classmethod
+    def told(cls, told, links, volume):
+        """The same for groups known by what ``tell`` gives; enough for their level."""
+        blocks = object.__new__(cls)
+        blocks.links, blocks.volume = links, volume
+        blocks.counts, blocks.means, error = told
+        blocks.traces = error * np.maximum(1.0, blocks.counts - 1.0) * blocks.counts
+        return blocks
+
     def _groups(self, home):
         """Count, mean, variance, volume and contacts of every group, and the share of every group in its reach.
 

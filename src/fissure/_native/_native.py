@@ -23,7 +23,7 @@ _ERRORS = {
     3: ArithmeticError("The connected diffusion operator lost positive curvature."),
     4: ArithmeticError("Lost a quadrature interval to roundoff."),
 }
-OWN = 1 << 31
+OWN = (1 << 32) - (1 << 16)  # the first index of a table row; all below name rows of the matrix
 _DTYPES = {np.dtype(t): i for i, t in enumerate("f4 f8 i1 u1 i2 u2 i4 u4 i8 u8".split())}
 
 

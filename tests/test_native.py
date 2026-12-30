@@ -11,8 +11,13 @@ import numpy as np
 import pytest
 from scipy import sparse
 
+import fissure
 from fissure import Fissure
-from fissure._native import _native, _stats
+
+if fissure._BACKEND != "native":
+    pytest.skip("native backend unavailable", allow_module_level=True)
+
+from fissure._native import _native, _stats  # noqa: E402
 
 
 # ------------------------------------------------------------------ inputs
@@ -736,7 +741,7 @@ def test_v0170_rare_spike_recovery_and_backend_parity():
 
 def test_v0180_meet_cache_rank_deficient_parity_and_copula_symmetry(monkeypatch):
     """Verify cached Measure::turned/RightFactor(b.dense) matches Python fallback bit-for-bit,
-    plus right-tail symmetry of copula quantile and >= 2^31 row-limit guard."""
+    plus right-tail symmetry of copula quantile and the row-limit guard."""
     import warnings
     from sklearn.metrics import adjusted_rand_score
     from fissure import Fissure
@@ -763,8 +768,8 @@ def test_v0180_meet_cache_rank_deficient_parity_and_copula_symmetry(monkeypatch)
     assert len(wlog) == 0
     assert m_nat.n_clusters_ == m_py.n_clusters_
     assert adjusted_rand_score(m_nat.labels_, m_py.labels_) == 1.0
-    assert nlib.OWN == (1 << 31)
-    # Directly verify Rows rejects n >= 2^31 (_native.OWN) without allocating memory
+    assert nlib.OWN == (1 << 32) - (1 << 16)
+    # Directly verify Rows rejects n >= OWN without allocating memory
     class _HugeArray:
         shape = (nlib.OWN, 4)
         dtype = np.dtype(np.float32)

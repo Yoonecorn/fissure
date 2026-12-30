@@ -14,7 +14,7 @@ FISSURE (`fissure-cluster`) replaces resolution-parameter clustering tools such 
 ## Why use FISSURE
 
 - **No tuning knobs:** You never need to sweep a resolution parameter, a neighborhood size, or a cluster count.
-- **Calibrated null rejection:** Homogeneous clouds, smooth trajectories, heavy-tailed noise, and depth-only count tables return one cluster instead of splitting into false groups.
+- **Calibrated null rejection:** Homogeneous clouds, smooth trajectories, heavy-tailed noise, and depth-only count tables almost always return one cluster instead of splitting into false groups.
 - **Rare groups and hierarchy in one fit:** FISSURE separates rare subpopulations alongside large clusters without breaking up the big group, and `cut(k)` reads out coarser levels from the same hierarchy.
 - **Scales to 150M points on one GPU:** Native C++ and CUDA kernels cluster 10M points in 47 seconds and 150M points in under 15 minutes using under 7 GiB of host memory, stream backed raw-count `.h5ad` files out-of-core, and include a pure-Python fallback.
 - **Online assignment and novelty detection:** `predict()` and `predict_proba()` map unseen points onto fitted clusters and flag genuinely novel cell types that were not present during fitting.
@@ -80,14 +80,17 @@ fissure query.pbx --predict-ref sample.pbx -o predictions.tsv
 
 ## How it works
 
-FISSURE builds an adaptive, reversible contact graph scaled to each point's local neighborhood and proposes candidate groups by spectral sweep. It then greedily merges any pair of groups whose diffusion separation fails an analytical likelihood and unimodal spread check against the surrounding points, repeating a held-out second look when high-dimensional noise obscures low-dimensional structure. The complete mathematical derivation and the nine remaining internal analytical constants are documented in [METHOD.md](METHOD.md).
+FISSURE builds an adaptive, reversible contact graph scaled to each point's local neighborhood and proposes candidate groups by spectral sweep. It then greedily merges any pair of groups whose diffusion separation fails an analytical likelihood and unimodal spread check against the surrounding points, repeating a held-out second look when high-dimensional noise obscures low-dimensional structure. Above 65,536 points it first works on representative sites, then fits every group that lost detail again on all of its own points. The complete mathematical derivation and the remaining internal analytical constants are documented in [METHOD.md](METHOD.md).
 
 ## Limitations
 
 - **Densely overlapping rare subtypes:** Spiked rare populations down to 0.2% are recovered cleanly, while tightly overlapping rare lineages inside large atlases such as mouse retina and fly brain still have headroom (Figure 1, Panel D).
 - **Large memory-mapped tables:** When clustering 100M or more rows on one GPU, temporary spill files are written inside `TMPDIR` and removed on exit.
+- **Neighbor graphs of a single cloud:** `fit_graph` and `obsp=` can split one low-dimensional cloud into several groups, because its neighbor graph has smooth modes of its own. When you have coordinates, cluster those.
+- **Very small groups in very large ones:** A group is looked at with at most 65,536 sites, so a few dozen points inside one group of several hundred thousand can stay hidden.
+- **Genes that are on or off:** In count data where one highly expressed gene is off in part of a cell type by chance, the principal components can show two separate clouds, and FISSURE can report both. This gets more common with more cells per type.
 - **Equidistant high-dimensional mixtures:** Synthetic mixtures where dozens of clusters sit at identical pairwise distances in high dimensions can under-split because pairs lack a shared low-dimensional contrast.
-- **Internal analytical constants:** FISSURE exposes zero user-facing clustering parameters, though nine internal dimensionless constants remain in the analytical score and are tracked in [METHOD.md](METHOD.md).
+- **Internal analytical constants:** FISSURE exposes zero user-facing clustering parameters, though a few internal dimensionless constants remain and are listed in [METHOD.md](METHOD.md).
 
 ## Reproduce
 
@@ -102,7 +105,7 @@ If you use FISSURE in published work, please cite [CITATION.cff](CITATION.cff):
   author  = {Tarashansky, Alexander and {OpenEvidence}},
   title   = {FISSURE: Zero-tuning, GPU-accelerated hierarchical clustering with calibrated null rejection},
   year    = {2026},
-  version = {0.26.0},
+  version = {0.27.0},
   url     = {https://github.com/openevidence/fissure},
   note    = {Corresponding author: OpenEvidence}
 }

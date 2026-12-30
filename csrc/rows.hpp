@@ -504,7 +504,7 @@ void quadrature(const Source& s, const u32* order, const i64* offsets, i64 atoms
       continue;
     }
     double* out = table + static_cast<i64>(slots) * d;
-    entry[c] = kOwn | slots++;
+    entry[c] = kOwn + slots++;
     if (distinct[c] == 1) load_raw(s, first, out);
     else
       for (i64 k = 0; k < d; ++k) out[k] = s.origin[k] + s.unit * (m[k] + s.mean[k]);
@@ -514,7 +514,7 @@ void quadrature(const Source& s, const u32* order, const i64* offsets, i64 atoms
   std::vector<double> left(static_cast<std::size_t>(d)), right(static_cast<std::size_t>(d));
   auto read = [&](u32 c, std::vector<double>& out) {
     const u32 from = entry[c];
-    if (from & kOwn) std::copy_n(table + static_cast<i64>(from ^ kOwn) * d, d, out.begin());
+    if (from >= kOwn) std::copy_n(table + static_cast<i64>(from - kOwn) * d, d, out.begin());
     else load_raw(s, row(first_atom[c]), out.data());
   };
   std::sort(rank.begin(), rank.end(), [&](u32 i, u32 j) {

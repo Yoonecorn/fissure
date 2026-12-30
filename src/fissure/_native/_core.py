@@ -21,11 +21,11 @@ from .. import _view
 from .._graph_embed import fit_graph_with_fissure
 from .._io import load_model, save_model
 from .._pbx import is_pbx_source, load_pbx_matrix, load_pbx_matrix_with_ref
-from .._parts import assemble, elsewhere, moved, names
+from .._parts import doubled, elsewhere, keep_all, moved, places, within
 from . import _native
 from ._device import resolve_device
 from ._graph import contacts, query, shell
-from ._stats import _Seen, coarsen, dense
+from ._stats import _Blocks, _Seen, coarsen, dense
 from ._support import _TILE, CAPACITY, Rows, quadrature, tiles
 
 
@@ -200,11 +200,14 @@ def _hierarchy(z, sites, count, contacts, volume):
     return rank[z], tree, mass, centres, scores
 
 
-def _compose_components(children, origin, unit, mean):
-    """Compose disconnected component fits into one canonical hierarchy and fine forest.
+def _compose_components(children, origin, unit, mean, touch=None):
+    """Compose fits of separate groups of rows into one canonical hierarchy and fine forest.
 
-    Within-component contact merges precede cross-component Ward merges and
-    follow the exact global normalized-contact order via a topological min-heap.
+    Within-group contact merges precede all others and follow the exact global
+    normalized-contact order via a topological min-heap. Disconnected
+    components then meet by Ward. Groups of one connected table first become
+    whole and then meet in the order of their own contacts, which ``touch``
+    gives with the volume of every group.
     """
     all_mass = np.concatenate([c._leaf_mass_ for c in children])
     all_centres_raw = np.vstack([c._leaf_centres_raw_ for c in children])
@@ -316,39 +319,43 @@ def _compose_components(children, origin, unit, mean):
                     mla, mlb = mlb, mla
                 heapq.heappush(heap, (float(child._join_scores_[pt]), mla, mlb, ci, pt))
 
-    # Every remaining unmerged contact root is a disconnected component root.
-    root_gid = []
-    root_leaves = []
-    root_mass = []
-    root_centre = []
-    root_mleaf = []
-    for ci, child in enumerate(children):
-        kc = child.n_clusters_
-        sc = child._join_scores_
-        for u in range(len(node_gid[ci])):
-            if node_gid[ci][u] >= 0 and not node_is_merged[ci][u]:
-                root_gid.append(int(node_gid[ci][u]))
-                root_leaves.append(int(node_leaves[ci][u]))
-                root_mass.append(float(node_mass[ci][u]))
-                root_centre.append(node_centre[ci][u])
-                root_mleaf.append(int(node_min_leaf[ci][u]))
+    # Every contact root that is left is one connected part of its group.
+    parts = []
+    for ci in range(len(children)):
+        parts.append([
+            (int(node_min_leaf[ci][u]), int(node_gid[ci][u]), int(node_leaves[ci][u]), float(node_mass[ci][u]), node_centre[ci][u])
+            for u in range(len(node_gid[ci])) if node_gid[ci][u] >= 0 and not node_is_merged[ci][u]
+        ])
 
-    # Order disconnected roots canonically by smallest leaf ID before Ward linkage.
-    r_ord = np.argsort(root_mleaf, kind="stable")
-    r_gid = [root_gid[i] for i in r_ord]
-    r_leaves = [root_leaves[i] for i in r_ord]
-    r_mass = np.array([root_mass[i] for i in r_ord], dtype=np.float64)
-    r_centre = np.vstack([root_centre[i] for i in r_ord])
-    if len(r_gid) > 1:
-        for i, j in _ward(r_mass, r_centre):
-            ga, gb = r_gid[i], r_gid[j]
-            if ga > gb:
-                ga, gb = gb, ga
-            r_leaves[i] += r_leaves[j]
-            tree[step] = (ga, gb, step + 1, r_leaves[i])
-            join_scores[step] = np.inf
-            r_gid[i] = k_total + step
-            step += 1
+    def join(a, b, score):
+        """One node for two, each given as its ID and number of leaves."""
+        nonlocal step
+        ga, gb = min(a[0], b[0]), max(a[0], b[0])
+        tree[step] = (ga, gb, step + 1, a[1] + b[1])
+        join_scores[step] = score
+        step += 1
+        return k_total + step - 1, a[1] + b[1]
+
+    def ward(roots, score=np.inf):
+        """Join parts without contacts, taken in the canonical order of their smallest leaf IDs."""
+        roots = sorted(roots, key=lambda root: root[0])
+        node = [root[1:3] for root in roots]
+        if len(roots) > 1:
+            mass, centres = np.array([root[3] for root in roots]), np.vstack([root[4] for root in roots])
+            for i, j in _ward(mass, centres):
+                node[i] = join(node[i], node[j], score)
+        return node[0]
+
+    if touch is None:
+        ward([root for roots in parts for root in roots])
+    else:
+        meets = list(_contact_order(*touch))
+        # Parts of one group are no components of the table: they join by the time the first two groups
+        # meet. Only components that nothing connects have an infinite score, and an outer tree relies on it.
+        first = min(score for _, _, score in meets)
+        node = [ward(roots, first) for roots in parts]
+        for i, j, score in meets:
+            node[i] = join(node[i], node[j], score)
 
     # Compose sub-canonical candidate forests if any component recorded coarsening merges.
     has_fine = any(c._candidate_joins is not None and len(c._candidate_joins) for c in children)
@@ -725,9 +732,19 @@ def _fit_together(fit, need, room, device):
 
 
 class _ComponentRows:
-    """Stable component rows, and the labels to scatter after composition."""
+    """Stable component rows, and the labels to scatter after composition.
 
-    def __init__(self, owner, component, count, file):
+    The components from ``kept`` on are not fitted again: ``place`` numbers the
+    sites of each, and what its child says of a site holds for all its rows.
+    """
+
+    def __init__(self, owner, component, count, file, kept=None):
+        self.kept = count if kept is None else kept
+        if self.kept < count:
+            order = np.argsort(component, kind="stable")
+            self.place = np.empty(len(component), np.int64)
+            first = np.searchsorted(component[order], np.arange(count))
+            self.place[order] = np.arange(len(component)) - first[component[order]]
         self.start = np.empty(count + 1, np.int64)
         item = np.empty(len(owner), dtype=np.uint32)
         _native.serial("fissure_partition", len(owner), owner, component, count, self.start, item)
@@ -768,8 +785,18 @@ class _ComponentRows:
             at += len(self.item)
         child.labels_ = child._candidate_labels = None
 
+    def _told(self, child, owner):
+        site = self.place[owner]
+        labels = child._labels_ref[site]
+        return labels, labels if child._candidate_labels_ref is None else child._candidate_labels_ref[site]
+
     def outputs(self, c, child):
         start, end = map(int, self.start[c:c + 2])
+        if self.file is None and c >= self.kept:
+            for part in tiles(end - start, 8):
+                rows = self.item[start + part.start:start + part.stop]
+                yield rows, *self._told(child, self.owner[rows]), self.owner, rows
+            return
         if self.file is None:
             rows = self.item[start:end]
             small = child.labels_ if child._candidate_labels is None else child._candidate_labels
@@ -786,8 +813,11 @@ class _ComponentRows:
             a, n = start + part.start, part.stop - part.start
             rows = self.item[a:a + n]
             owner = read(self.item.nbytes, a, n, self.owner_dtype)
-            labels = read(self.end, a, n, np.int32)
-            small = read(self.end, a + len(self.item), n, np.int32) if self.fine[c] else labels
+            if c >= self.kept:
+                labels, small = self._told(child, owner)
+            else:
+                labels = read(self.end, a, n, np.int32)
+                small = read(self.end, a + len(self.item), n, np.int32) if self.fine[c] else labels
             yield rows, labels, small, owner, None
             _native.retire_index(rows)
 
@@ -844,6 +874,7 @@ class Fissure:
         self._cand_centres_raw_ = None
         self._join_scores_ = None
         self._pbx_ref = None
+        self._graph_only = False
 
     def fit(self, X: np.ndarray) -> "Fissure":
         """Fit on a finite, non-empty observations-by-features matrix or `.pbx` source."""
@@ -931,17 +962,27 @@ class Fissure:
             with tempfile.TemporaryFile() if separate else nullcontext() as file:
                 members = _ComponentRows(owner, component, n_cc, file)
                 del owner
-                return self._fit_components(array, index, members, component, paged, ())
+                return self._fit_components(array, index, members, component, paged, others)
 
         device = self._device_resolved_ == "cuda"
         table = _Table(array, index, device, pages, x, values, sites, owner, count, spread, graph, None)
-        families, tested = table.leaves([(moved(told, there, frame), c) for there, told, c in others], False)
-        z, proposal, merges = assemble(*names(families), len(count))
+        among = [(moved(told, there, frame), c) for there, told, _, c in others]
+        reach = others[-1][2][others[-1][3]] * (others[-1][0][1] / frame[1]) ** 2 if others else None
+        z, proposal, merges, tested = table.named(among, reach, len(count))
         links, volume = dense(graph.quotient(z))
         candidates = int(proposal.max()) + 1
         if self._is_megascale and z.max() > 0:
-            self._ask(x.source, table.mapped, sites, graph, z, owner)
-            row_count = np.bincount(owner, minlength=len(count)).astype(np.int64)
+            row_count = self._ask(x.source, table.mapped, sites, graph, z, proposal, owner)
+            rank, _, _ = _canonical_order(z, sites, row_count)
+            held = np.bincount(rank[z], weights=places(row_count, count, spread))
+            again = doubled(np.bincount(rank[z]), held, CAPACITY)
+            if again.any():
+                del graph, x, table
+                # In canonical order, those with a table of their own first.
+                rank = np.argsort(np.argsort(~again, kind="stable"))[rank].astype(np.int32)
+                back = np.argsort(rank)
+                return self._refine(array, index, pages, others, sites, owner, count, row_count, spread, rank[z], proposal, merges,
+                                    tested, int(np.count_nonzero(again)), (links[np.ix_(back, back)], volume[back]))
         else:
             row_count = count
         del graph, x, table
@@ -955,13 +996,59 @@ class Fissure:
             self._candidate_labels = fine.astype(np.min_scalar_type(candidates - 1))[owner]
         return self
 
-    def _ask(self, rows, mapped, sites, graph, z, owner):
-        """Where a site stands for many rows, let each of them adopt the site that speaks for it."""
+    def _refine(self, array, index, pages, others, sites, owner, count, row_count, spread, z, proposal, merges, tested, again, touch):
+        """Fit the first ``again`` groups of a packed table on tables of their own; keep the others as they are.
+
+        Packing spends one site on many rows, and what lies within a site cannot
+        be told apart. Every group is judged among the others, as it was here.
+        """
+        groups = int(z.max()) + 1
+        frame = self._origin_, self._scale_, self._mean_
+        told = elsewhere(z, count, sites.load(), spread)
+        among = (*others, (frame, told, _Blocks.told(told, *touch).level(np.arange(groups))))
+        kept = [self._keep(np.flatnonzero(z == c), sites, count, row_count, proposal, merges) for c in range(again, groups)]
+        paged = pages and index is None and _native.RowStore.mapped(array)
+        separate = paged and len(owner) * np.dtype(np.uint32).itemsize > _native.RowStore.capacity
+        del sites
+        with tempfile.TemporaryFile() if separate else nullcontext() as file:
+            members = _ComponentRows(owner, z, groups, file, again)
+            del owner
+            self._fit_components(array, index, members, z, paged, among, kept, touch)
+        self.stats_["n_merges_tested"] += tested
+        self.stats_["n_refined"] = again
+        return self
+
+    def _keep(self, own, sites, count, row_count, proposal, merges):
+        """One group of this table as a model of its own, on the sites that it has here."""
+        child = Fissure(device=self.device, n_threads=self.n_threads)
+        child._device_resolved_ = self._device_resolved_
+        child._origin_, child._scale_, child._mean_ = self._origin_, self._scale_, self._mean_
+        child._sites, child._counts_ref = self._sites.select(own), count[own]
+        child._rho_ref, child._tau2_ref, child._k_ref = self._rho_ref[own], self._tau2_ref[own], min(self._k_ref, len(own))
+        rows, sites = row_count[own], sites.select(own)
+        child._is_megascale = len(own) < rows.sum()
+        z = np.zeros(len(own), np.int32)
+        _, mass, centres = _canonical_order(z, sites, rows)
+        fine, merges = within(own, proposal, merges)
+        child._report(int(rows.sum()), int(fine.max()) + 1, 0, z, np.empty((0, 4)), mass, centres, np.empty(0))
+        fine, joins, margins, centres = _fine_hierarchy_full(fine, merges, sites, rows)
+        if fine is not None:
+            child._candidate_labels_ref, child._candidate_joins, child._cand_margins_ = fine, joins, margins
+            child._cand_centres_raw_ = child._raw(centres)
+        return child
+
+    def _ask(self, rows, mapped, sites, graph, z, proposal, owner):
+        """Where a site stands for many rows, let each of them adopt the site that speaks for it; returns the rows of all."""
+        moved = []
         for part in tiles(len(owner), rows.d) if mapped else (slice(0, len(owner)),):
             some = rows.select(np.arange(part.start, part.stop, dtype=np.uint32)) if mapped else rows
+            before = owner[part].copy()
             graph.ballot(sites, some, self._rho_ref**2, self._tau2_ref, self._k_ref, z, owner[part])
+            left = np.flatnonzero(before != owner[part])
+            moved.append(((left + part.start).astype(np.uint32), before[left]))
             if mapped:
                 _native.serial("fissure_retire", _native.Source(rows.raw[part]).ref)
+        return keep_all(proposal, owner, *map(np.concatenate, zip(*moved)))
 
     @property
     def _X_ref(self):
@@ -1061,16 +1148,21 @@ class Fissure:
             self._fit(packed, None, others=others)
             self._reindex(packed, array, rows)
 
-    def _fit_components(self, array, index, members, component, paged, others):
-        """Fit every disconnected component on its own rows and join the hierarchies."""
-        start, item = members.start, members.item
-        n, n_cc = len(item), len(start) - 1
-        children = [Fissure(device=self.device) for _ in range(n_cc)]
+    def _fit_components(self, array, index, members, component, paged, others, kept=(), touch=None):
+        """Fit every component on its own rows and join the hierarchies.
+
+        With ``touch``, the components are groups of one connected table that
+        meet in the order of its contacts, and the last ones are ``kept``.
+        """
+        n, item = len(members.item), members.item
+        n_cc = len(members.start) - 1 - len(kept)
+        start = members.start[:n_cc + 1]
+        children = [Fissure(device=self.device, n_threads=self.n_threads) for _ in range(n_cc)]
 
         def fit(c):
             rows = item[start[c]:start[c + 1]]
             children[c]._device_resolved_ = self._device_resolved_
-            among = () if not others else (*others[:-1], (*others[-1], c))
+            among = others if touch is None else (*others[:-1], (*others[-1], c))
             if staged is not None:
                 children[c]._fit_staged(array, rows, staged, start[c], among)
             elif paged:
@@ -1103,19 +1195,20 @@ class Fissure:
         transpose = False
         if paged:
             tails = item[start[1:] - 1].astype(np.int64)
-            transpose = int(np.sum(tails - item[start[:-1]] + 1)) > 3 * n
+            transpose = int(np.sum(tails - item[start[:-1]] + 1)) > 3 * int(start[-1])
         with tempfile.TemporaryFile() if transpose else nullcontext() as staged:
             if staged is not None:
                 _native.call("fissure_stage", _native.Source(array).ref, start, item, n_cc, staged.fileno())
                 if members.file is not None:
                     _native.retire_index(item)
             _fit_together(fit, need, room, self._device_resolved_ == "cuda")
+        children += kept
         leaf_maps, tree, mass, centres_raw, scores, cand_maps, cand_joins, cand_margins, cand_raw = _compose_components(
-            children, self._origin_, self._scale_, self._mean_
+            children, self._origin_, self._scale_, self._mean_, touch
         )
         candidates = sum(c.stats_["n_candidates"] for c in children)
         self._report(n, candidates, sum(c.stats_["n_merges_tested"] for c in children), component, tree, mass,
-                     centres_raw, scores, components=n_cc)
+                     centres_raw, scores, components=n_cc if touch is None else None)
         self._leaf_centres_raw_, self._cand_centres_raw_ = centres_raw, cand_raw
         self._candidate_joins, self._cand_margins_ = cand_joins, cand_margins
         self.labels_ = np.empty(n, dtype=np.int32)

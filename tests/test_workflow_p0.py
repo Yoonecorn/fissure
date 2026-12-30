@@ -591,3 +591,57 @@ def test_v0260_r2_fit_graph_reset_tl_errors_and_isolated_speed():
     t0 = time.perf_counter()
     m_iso = Fissure("cpu", n_threads=2).fit_graph(A_iso)
     assert m_iso.n_clusters_ == 250 and (time.perf_counter() - t0) < 1.0
+
+
+@pytest.mark.parametrize("stored", ["dense", "sparse"])
+def test_raw_counts_named_x_read_alike_in_memory_and_on_disk(tmp_path, stored):
+    """``use_rep="X"`` on raw counts clusters their principal components, wherever the counts are."""
+    ad = pytest.importorskip("anndata")
+    rng = np.random.default_rng(3)
+    truth = np.repeat(np.arange(3), 200)
+    rate = np.exp(rng.normal(0.0, 1.0, 300) + rng.normal(0.0, 0.7, (3, 300)))[truth]
+    depth = rng.lognormal(7.5, 0.8, 600)[:, None]
+    counts = rng.poisson(rate / rate.sum(axis=1, keepdims=True) * depth).astype(np.float32)
+    table = counts if stored == "dense" else sparse.csr_matrix(counts)
+    held = ad.AnnData(X=table.copy())
+    path = tmp_path / "counts.h5ad"
+    held.write_h5ad(path)
+    tl.fissure(held, use_rep="X", device="cpu", n_threads=2)
+    disk = tl.fissure(ad.read_h5ad(path, backed="r"), use_rep="X", device="cpu", n_threads=2, copy=True)
+    assert np.array_equal(held.obs["fissure"].to_numpy(), disk.obs["fissure"].to_numpy())
+    assert adjusted_rand_score(truth, held.obs["fissure"]) > 0.95
+    assert (held.X != table).sum() == 0  # the counts themselves stay as they were
+    # Other cells are placed among the same components, wherever the reference counts are.
+    for reference in (held, disk):
+        query = ad.AnnData(X=table[::3].copy(), var=held.var.copy())
+        tl.predict(query, reference, device="cpu")
+        assert np.mean(query.obs["fissure"].to_numpy() == held.obs["fissure"].to_numpy()[::3]) > 0.98
+
+    # Anything but counts is taken as it is.
+    scaled = ad.AnnData(X=np.asarray(counts, dtype=np.float32) * 0.5 + 0.25)
+    tl.fissure(scaled, use_rep="X", device="cpu", n_threads=2)
+    assert scaled.uns["fissure"]["params"]["use_rep"] == "X" and "X_pca" not in scaled.obsm
+
+
+@pytest.mark.parametrize("stored", ["csr", "csc", "streamed"])
+def test_cells_are_placed_among_components_read_in_slabs(tmp_path, stored):
+    """Components found on disk, or on more than 16 million counts in memory, place other cells as those found at once do."""
+    ad = pytest.importorskip("anndata")
+    n, genes = (8100, 2000) if stored == "streamed" else (600, 300)
+    rng = np.random.default_rng(3)
+    truth = np.repeat(np.arange(3), n // 3)
+    rate = np.exp(rng.normal(0.0, 1.0, genes) + rng.normal(0.0, 0.7, (3, genes)))
+    counts = np.vstack([rng.poisson(row / row.sum() * 1500.0, (n // 3, genes)) for row in rate]).astype(np.float32)
+    table = sparse.csc_matrix(counts) if stored == "csc" else sparse.csr_matrix(counts)
+    held = ad.AnnData(X=table)
+    if stored == "streamed":
+        reference = held
+        tl.fissure(reference, use_rep="X", device="cpu", n_threads=2)
+    else:
+        held.write_h5ad(tmp_path / "counts.h5ad")
+        reference = tl.fissure(ad.read_h5ad(tmp_path / "counts.h5ad", backed="r"), use_rep="X", device="cpu", n_threads=2, copy=True)
+    assert np.shape(reference.uns["fissure"]["pbx_ref"]["components"]) == (50, genes)
+    query = ad.AnnData(X=sparse.csr_matrix(counts[::7]), var=held.var.copy())
+    tl.predict(query, reference, device="cpu")
+    assert np.array_equal(query.obs["fissure"].to_numpy(), reference.obs["fissure"].to_numpy()[::7])
+    assert adjusted_rand_score(truth[::7], query.obs["fissure"]) > 0.95

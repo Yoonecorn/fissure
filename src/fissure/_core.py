@@ -31,9 +31,9 @@ from pathlib import Path
 from ._graph_embed import fit_graph_with_fissure
 from ._io import load_model, save_model
 from ._pbx import is_pbx_source, load_pbx_matrix, load_pbx_matrix_with_ref
-from ._parts import Part, assemble, level, meet, name, tell, unite, names
+from ._parts import Part, assemble, doubled, elsewhere, keep_all, level, moved, name, names, places, within
 from ._propose import contract, propose, refine
-from ._stats import _SeenPy, coarsen
+from ._stats import _Blocks, _SeenPy, coarsen
 from ._support import Rows, _QR_TILE, _read, quadrature, tiles
 
 
@@ -663,13 +663,15 @@ def _settle(x, owner, graph, z):
     return parts, tested
 
 
-def _compose_components(children, origin, unit, mean):
-    """Compose disconnected component fits into one canonical hierarchy and fine forest.
+def _compose_components(children, origin, unit, mean, touch=None):
+    """Compose fits of separate groups of rows into one canonical hierarchy and fine forest.
 
-    Within-component contact merges precede cross-component Ward merges and
-    follow the exact global normalized-contact order via a topological min-heap.
+    Within-group contact merges precede all others and follow the exact global
+    normalized-contact order via a topological min-heap. Disconnected
+    components then meet by Ward. Groups of one connected table first become
+    whole and then meet in the order of their own contacts, which ``touch``
+    gives as the contacts of the sites and the group of every site.
     """
-    n_comp = len(children)
     all_mass = np.concatenate([c._leaf_mass_ for c in children])
     all_centres_raw = np.vstack([c._leaf_centres_raw_ for c in children])
     all_centres_norm = (all_centres_raw - origin) / unit - mean
@@ -780,40 +782,44 @@ def _compose_components(children, origin, unit, mean):
                     mla, mlb = mlb, mla
                 heapq.heappush(heap, (float(child._join_scores_[pt]), mla, mlb, ci, pt))
 
-    # Every remaining unmerged contact root is a disconnected component root.
-    root_gid = []
-    root_leaves = []
-    root_mass = []
-    root_centre = []
-    root_mleaf = []
-    for ci, child in enumerate(children):
-        kc = child.n_clusters_
-        sc = child._join_scores_
-        for u in range(len(node_gid[ci])):
-            if node_gid[ci][u] >= 0 and not node_is_merged[ci][u]:
-                root_gid.append(int(node_gid[ci][u]))
-                root_leaves.append(int(node_leaves[ci][u]))
-                root_mass.append(float(node_mass[ci][u]))
-                root_centre.append(node_centre[ci][u])
-                root_mleaf.append(int(node_min_leaf[ci][u]))
+    # Every contact root that is left is one connected part of its group.
+    parts = []
+    for ci in range(len(children)):
+        parts.append([
+            (int(node_min_leaf[ci][u]), int(node_gid[ci][u]), int(node_leaves[ci][u]), float(node_mass[ci][u]), node_centre[ci][u])
+            for u in range(len(node_gid[ci])) if node_gid[ci][u] >= 0 and not node_is_merged[ci][u]
+        ])
 
-    # Order disconnected roots canonically by smallest leaf ID before Ward linkage.
-    r_ord = np.argsort(root_mleaf, kind="stable")
-    r_gid = [root_gid[i] for i in r_ord]
-    r_leaves = [root_leaves[i] for i in r_ord]
-    r_mass = np.array([root_mass[i] for i in r_ord], dtype=np.float64)
-    r_centre = np.vstack([root_centre[i] for i in r_ord])
-    if len(r_gid) > 1:
-        pairs, increase = _ward(r_mass.copy(), r_centre.copy())
-        for i, j in pairs[np.argsort(increase, kind="stable")]:
-            ga, gb = r_gid[i], r_gid[j]
-            if ga > gb:
-                ga, gb = gb, ga
-            r_leaves[i] += r_leaves[j]
-            tree[step] = (ga, gb, step + 1, r_leaves[i])
-            join_scores[step] = np.inf
-            r_gid[i] = k_total + step
-            step += 1
+    def join(a, b, score):
+        """One node for two, each given as its ID and number of leaves."""
+        nonlocal step
+        ga, gb = min(a[0], b[0]), max(a[0], b[0])
+        tree[step] = (ga, gb, step + 1, a[1] + b[1])
+        join_scores[step] = score
+        step += 1
+        return k_total + step - 1, a[1] + b[1]
+
+    def ward(roots, score=np.inf):
+        """Join parts without contacts, taken in the canonical order of their smallest leaf IDs."""
+        roots = sorted(roots, key=lambda root: root[0])
+        node = [root[1:3] for root in roots]
+        if len(roots) > 1:
+            mass, centres = np.array([root[3] for root in roots]), np.vstack([root[4] for root in roots])
+            pairs, increase = _ward(mass, centres)
+            for i, j in pairs[np.argsort(increase, kind="stable")]:
+                node[i] = join(node[i], node[j], score)
+        return node[0]
+
+    if touch is None:
+        ward([root for roots in parts for root in roots])
+    else:
+        meets = list(_contact_order(*touch))
+        # Parts of one group are no components of the table: they join by the time the first two groups
+        # meet. Only components that nothing connects have an infinite score, and an outer tree relies on it.
+        first = min(score for _, _, score in meets)
+        node = [ward(roots, first) for roots in parts]
+        for i, j, score in meets:
+            node[i] = join(node[i], node[j], score)
 
     # Compose sub-canonical candidate forests if any component recorded coarsening merges.
     has_fine = any(c._candidate_joins is not None and len(c._candidate_joins) for c in children)
@@ -1260,7 +1266,7 @@ def _fit_cc_from_knn_worker(payload):
 
         if len(sites) < len(owner):
             return None
-        table_w = _PyTable(x, eigenvalues, sites, owner, count, spread, w, energy, variation, clock, state, dev)
+        table_w = _PyTable(x, eigenvalues, sites, owner, count, spread, w, energy, variation, clock, state, "cpu")
         families_w, comparisons = table_w.leaves()
         z, z_cand, merges = assemble(*names(families_w), len(sites))
         candidates = int(z_cand.max()) + 1
@@ -1335,6 +1341,21 @@ def _assemble_child_from_sites(
     return child
 
 
+def _keep(device, dev, own, sites, count, rows, state, frame, proposal, merges):
+    """One group of a packed table as a model of its own, on the sites that it has there."""
+    rho, tau, width = state
+    origin, unit, mean = frame
+    sites, rows = sites[own], rows[own]
+    z = np.zeros(len(own), np.int32)
+    _, mass, centres = _canonical_order(z, sites, rows)
+    fine, merges = within(own, proposal, merges)
+    fine_ref, joins, margins, fine_centres = _fine_hierarchy_full(fine, merges, sites, rows)
+    centres = (centres + mean) * unit + origin
+    fine_centres = centres if fine_centres is None else (fine_centres + mean) * unit + origin
+    site_res = z, np.empty((0, 4)), mass, centres, np.empty(0), fine_ref, joins, margins, fine_centres, 0, int(fine.max()) + 1
+    return _assemble_child_from_sites(device, dev, int(rows.sum()), sites, count[own], rho[own], tau[own], min(width, len(own)), *frame, site_res)
+
+
 class Fissure:
     """Infer connected populations and a hierarchy without a resolution knob.
 
@@ -1381,12 +1402,15 @@ class Fissure:
         self._cand_centres_raw_ = None
         self._join_scores_ = None
         self._pbx_ref = None
+        self._graph_only = False
 
     def fit(self, X: np.ndarray) -> "Fissure":
         """Fit on a finite, non-empty observations-by-features matrix."""
-        return self._fit_impl(X, _allow_parallel=True)
+        self._fit_impl(X, _allow_parallel=True)
+        self._graph_only = False
+        return self
 
-    def _fit_impl(self, X: np.ndarray, *, _allow_parallel: bool = True) -> "Fissure":
+    def _fit_impl(self, X: np.ndarray, *, _allow_parallel: bool = True, _others=()) -> "Fissure":
         pbx_ref = None
         if is_pbx_source(X):
             X, pbx_ref = load_pbx_matrix_with_ref(X)
@@ -1477,104 +1501,51 @@ class Fissure:
                 child_idx = np.split(cc_order, np.cumsum(cc_counts)[:-1])
                 del obs_cc
 
-                children, child_owners = self._fit_components(
-                    array, child_idx, dev, _allow_parallel
-                )
-
-                (
-                    leaf_maps,
-                    tree,
-                    leaf_mass,
-                    leaf_centres_raw,
-                    join_scores,
-                    cand_maps,
-                    cand_joins,
-                    cand_margins,
-                    cand_centres_raw,
-                ) = _compose_components(children, origin, unit, mean)
-
-                labels = np.empty(n_obs, dtype=np.int32)
-                candidates = sum(c.stats_["n_candidates"] for c in children)
-                candidate_labels = (
-                    np.empty(n_obs, dtype=np.min_scalar_type(candidates - 1))
-                    if cand_joins is not None
-                    else None
-                )
-                for ci, (child, idx) in enumerate(zip(children, child_idx)):
-                    ow = child_owners[ci]
-                    if ow is not None:
-                        lmap = leaf_maps[ci][child._labels_ref]
-                        labels[idx] = lmap[ow]
-                        if candidate_labels is not None:
-                            ref_c = (
-                                child._candidate_labels_ref
-                                if child._candidate_labels_ref is not None
-                                else child._labels_ref
-                            )
-                            candidate_labels[idx] = cand_maps[ci][ref_c][ow]
-                        child_owners[ci] = None
-                    else:
-                        labels[idx] = leaf_maps[ci][child.labels_]
-                        if candidate_labels is not None:
-                            cl = (
-                                child._candidate_labels
-                                if child._candidate_labels is not None
-                                else child.labels_
-                            )
-                            candidate_labels[idx] = cand_maps[ci][cl]
-                        # Drop redundant O(N) observation arrays on child sub-models.
-                        child.labels_ = None
-                        child._candidate_labels = None
-
-                cand_ref_top = None
-                if candidate_labels is not None:
-                    cand_ref_top = np.full(len(sites), candidates, dtype=np.int32)
-                    for slot in tiles(n_obs, 1):
-                        np.minimum.at(cand_ref_top, owner[slot], candidate_labels[slot])
-                del owner
-                self.labels_ = labels
-                self._candidate_labels = candidate_labels
-                self.n_clusters_ = len(leaf_mass)
-                self.linkage_ = tree
-                self.stats_ = {
-                    "K": self.n_clusters_,
-                    "n_observations": n_obs,
-                    "n_graph_sites": len(sites),
-                    "n_components": n_cc,
-                    "n_candidates": candidates,
-                    "n_merges_tested": sum(c.stats_["n_merges_tested"] for c in children),
-                    "n_certified_splits": self.n_clusters_ - 1,
-                }
-                self._origin_, self._scale_, self._mean_ = origin, unit, mean
-                self._device_resolved_ = dev
-                self._is_megascale = (len(sites) < n_obs) or any(c._is_megascale for c in children)
-                self._X_ref = sites
-                self._labels_ref = cc_canon
-                self._cc_labels_ref = cc_canon
-                self._counts_ref = count
-                self._candidate_labels_ref = cand_ref_top
-                self._candidate_joins = cand_joins
-                self._cand_margins_ = cand_margins
-                self._rho_ref, self._tau2_ref = rho, tau
-                self._k_ref = width
-                self._children = children
-                self._cc_leaf_maps = leaf_maps
-                self._cc_cand_maps = cand_maps
-                self._leaf_mass_ = leaf_mass
-                self._leaf_centres_raw_ = leaf_centres_raw
-                self._cand_centres_raw_ = cand_centres_raw
-                self._join_scores_ = join_scores
+                children, child_owners = self._fit_components(array, child_idx, dev, _allow_parallel, _others)
+                self._compose(children, child_owners, child_idx, cc_canon, sites, owner, count, (rho, tau, width), (origin, unit, mean), dev)
+                self.stats_["n_components"] = n_cc
                 self._pbx_ref = pbx_ref
                 return self
 
             table = _PyTable(x, eigenvalues, sites, owner, count, spread, w, energy, variation, clock, state, dev)
-            families, comparisons = table.leaves()
-            z, z_cand, merges = assemble(*names(families), len(sites))
+            frame = origin, unit, mean
+            among = [(moved(told, there, frame), c) for there, told, _, c in _others]
+            reach = _others[-1][2][_others[-1][3]] * (_others[-1][0][1] / unit) ** 2 if _others else None
+            z, z_cand, merges, comparisons = table.named(among, reach, len(sites))
             candidates = int(z_cand.max()) + 1
             if len(sites) < n_obs and z.max() > 0:
-                owner = owner.copy()
+                before, owner = owner, owner.copy()
                 _py_ballot(w, sites, x, count, rho ** 2, tau, width, z, owner)
-                row_count = np.bincount(owner, minlength=len(count)).astype(np.int64)
+                left = np.flatnonzero(before != owner)
+                row_count = keep_all(z_cand, owner, left, before[left])
+                rank, _, _ = _canonical_order(z, sites, row_count)
+                held = np.bincount(rank[z], weights=places(row_count, count, spread))
+                again = doubled(np.bincount(rank[z]), held, CAPACITY)
+                if again.any():
+                    # In canonical order, those with a table of their own first.
+                    rank = np.argsort(np.argsort(~again, kind="stable"))[rank].astype(np.int32)
+                    z, fitted = rank[z], int(np.count_nonzero(again))
+                    group = z[owner]
+                    child_idx = np.split(np.argsort(group, kind="stable"), np.cumsum(np.bincount(group, minlength=len(again)))[:-1])
+                    told = elsewhere(z, count, sites, spread)
+                    told = frame, told, _Blocks.told(told, contract(w, z)).level(np.arange(len(again)))
+                    state = rho, tau, width
+                    kept = [_keep(self.device, dev, np.flatnonzero(z == c), sites, count, row_count, state, frame, z_cand, merges)
+                            for c in range(fitted, len(again))]
+                    del energy, variation, dist, x, table
+                    children = [Fissure(device=self.device)._fit_impl(array[rows], _allow_parallel=False, _others=(*_others, (*told, c)))
+                                for c, rows in enumerate(child_idx[:fitted])]
+                    # The rows of the others speak through their sites, numbered in their group.
+                    place = np.empty(len(z), np.int64)
+                    for c in range(fitted, len(again)):
+                        own = np.flatnonzero(z == c)
+                        place[own] = np.arange(len(own))
+                    owners = [None] * fitted + [place[owner[rows]] for rows in child_idx[fitted:]]
+                    self._compose(children + kept, owners, child_idx, z, sites, owner, count, state, frame, dev, (w, z))
+                    self.stats_["n_merges_tested"] += comparisons
+                    self.stats_["n_refined"] = fitted
+                    self._pbx_ref = pbx_ref
+                    return self
             else:
                 row_count = count
             z, tree, leaf_mass, leaf_centres_norm, join_scores = _hierarchy(w, z, sites, row_count)
@@ -1627,7 +1598,59 @@ class Fissure:
         self._pbx_ref = pbx_ref
         return self
 
-    def _fit_components(self, array, child_idx, dev: str, allow_parallel: bool):
+    def _compose(self, children, child_owners, child_idx, group, sites, owner, count, state, frame, dev, touch=None):
+        """Adopt the fits of the groups of all rows as one model."""
+        n_obs = len(owner)
+        (
+            leaf_maps,
+            tree,
+            leaf_mass,
+            leaf_centres_raw,
+            join_scores,
+            cand_maps,
+            cand_joins,
+            cand_margins,
+            cand_centres_raw,
+        ) = _compose_components(children, *frame, touch)
+        labels = np.empty(n_obs, dtype=np.int32)
+        candidates = sum(c.stats_["n_candidates"] for c in children)
+        fine = np.empty(n_obs, dtype=np.min_scalar_type(candidates - 1)) if cand_joins is not None else None
+        for child, idx, own, leaf, cand in zip(children, child_idx, child_owners, leaf_maps, cand_maps or leaf_maps):
+            # What a child says of its sites, or of its rows.
+            told, small = child._labels_ref if own is not None else child.labels_, child._candidate_labels_ref if own is not None else child._candidate_labels
+            small = told if small is None else small
+            labels[idx] = leaf[told] if own is None else leaf[told][own]
+            if fine is not None:
+                fine[idx] = cand[small] if own is None else cand[small][own]
+            # Drop redundant O(N) observation arrays on child sub-models.
+            child.labels_ = child._candidate_labels = None
+        fine_ref = None
+        if fine is not None:
+            fine_ref = np.full(len(sites), candidates, dtype=np.int32)
+            for slot in tiles(n_obs, 1):
+                np.minimum.at(fine_ref, owner[slot], fine[slot])
+        self.labels_, self._candidate_labels = labels, fine
+        self.n_clusters_, self.linkage_ = len(leaf_mass), tree
+        self.stats_ = {
+            "K": self.n_clusters_,
+            "n_observations": n_obs,
+            "n_graph_sites": len(sites),
+            "n_candidates": candidates,
+            "n_merges_tested": sum(c.stats_["n_merges_tested"] for c in children),
+            "n_certified_splits": self.n_clusters_ - 1,
+        }
+        self._origin_, self._scale_, self._mean_ = frame
+        self._device_resolved_ = dev
+        self._is_megascale = len(sites) < n_obs or any(c._is_megascale for c in children)
+        self._X_ref, self._counts_ref = sites, count
+        self._labels_ref = self._cc_labels_ref = group
+        self._candidate_labels_ref, self._candidate_joins, self._cand_margins_ = fine_ref, cand_joins, cand_margins
+        self._rho_ref, self._tau2_ref, self._k_ref = state
+        self._children, self._cc_leaf_maps, self._cc_cand_maps = children, leaf_maps, cand_maps
+        self._leaf_mass_, self._leaf_centres_raw_ = leaf_mass, leaf_centres_raw
+        self._cand_centres_raw_, self._join_scores_ = cand_centres_raw, join_scores
+
+    def _fit_components(self, array, child_idx, dev: str, allow_parallel: bool, others=()):
         """Fit disconnected components deterministically, using bounded process parallelism."""
         n_cc = len(child_idx)
         children = [None] * n_cc
@@ -1641,11 +1664,11 @@ class Fissure:
         hw_threads = get_num_threads()
         workers = min(hw_threads, n_cc, eff_workers)
 
-        use_pool = allow_parallel and workers > 1 and parallel_work >= CAPACITY // 16
+        use_pool = allow_parallel and not others and workers > 1 and parallel_work >= CAPACITY // 16
         if not use_pool or not _POOL_LOCK.acquire(blocking=False):
             for c, idx in enumerate(child_idx):
                 children[c] = Fissure(device=self.device)._fit_impl(
-                    array[idx], _allow_parallel=False
+                    array[idx], _allow_parallel=False, _others=others
                 )
             return children, child_owners
 

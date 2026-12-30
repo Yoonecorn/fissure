@@ -17,7 +17,7 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.csgraph import connected_components
 
-from ._parts import Part, elsewhere, grain, level, meet, name, tell, unite
+from ._parts import Part, assemble, elsewhere, grain, level, meet, name, names, tell, unite, whole
 
 
 def _halves(place, count, contacts):
@@ -378,7 +378,7 @@ class Table:
         """Completed-view top-down decomposition: full-D first look + completed view (KCSODG, zero-P)."""
         if not seen and len(self.count) > 2:
             groups, tested = self._first()
-            first = name(groups, len(self.count))
+            first, self.shown = name(groups, len(self.count)), len(groups)
             self.pieces = np.unique(self.pieces, return_inverse=True)[1]
             skip_whole = False
             if len(groups) == 1 and self.pieces.max() > 0:
@@ -410,7 +410,30 @@ class Table:
             found = self.together(self._alone, jobs)
             return [(leaves, r) for (leaves, _), r in zip(found, near)], tested + sum(more for _, more in found)
         groups, tested = self._first()
+        self.shown = len(groups)
         return [([group], None) for group in groups], tested
+
+    def named(self, others, reach, n):
+        """Labels, proposals and merges of the sites, and the number of tests.
+
+        ``others`` lists the groups that this one was found among when they
+        shared a table, and ``reach`` is the squared distance up to which that
+        table took two parts of this group for one. The group now shows more
+        detail, but its borders get names on the scale of that table. Groups
+        that all directions show need the distance ``reach``. What only few
+        directions show needs what ``grain`` asks for next to the others.
+        """
+        families, tested = self.leaves(others)
+        if not others:
+            return *assemble(*names(families), n), tested
+        if self.shown == 1:
+            leaves = [leaf for own, _ in families for leaf in own]
+            return *assemble(*names([(leaves, grain(whole(leaves), others))]), n), tested
+        families = [(own, None if len(own) == 1 else max(near or 0.0, grain(whole(own), others) or 0.0)) for own, near in families]
+        groups = unite(*names(families), n)
+        for group in groups:
+            group.home = 0
+        return *assemble(groups, *level(groups, *self.touching(name(groups, n)), [reach]), n), tested
 
     def _whole(self):
         """The parts of this table that a completed view of all of it shows, or None."""

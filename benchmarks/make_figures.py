@@ -573,8 +573,9 @@ def plate1(S, B, T, path):
     ax.set_xlabel("False splits (% of runs)", labelpad=2)
     P.text(4.08, 3.29, f"Pale bar: 95% interval for v{T['version']}.  \u2013: not run on these inputs", color=SOFT)
     if T["version"] != S["version"]:
-        suffix = " (trachea & E: v0.23.0)" if carried_p1 else ""
-        P.text(4.08, 3.415, f"Full set last run on v{T['version']}; other panels show v{S['version']}{suffix}", color=SOFT)
+        older = S["accuracy_measured_on"].get("dev_fissure_cpu.rare_extreme_50k", S["version"])      # panel C and its row in D
+        notes = ([f"C: v{older}"] if older != S["version"] else []) + (["trachea & E: v0.23.0"] if carried_p1 else [])
+        P.text(4.08, 3.415, f"Last run in full on v{T['version']}. Others: v{S['version']}" + (f" ({'; '.join(notes)})" if notes else ""), color=SOFT)
 
     # C: one big population beside five rare ones
     key = "rare_extreme_50k"

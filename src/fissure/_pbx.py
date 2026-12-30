@@ -876,7 +876,7 @@ def fit_streamed_counts_pca(
             "hvg_names": np.asarray([g_names[int(i)] for i in hvg_idx], dtype=str),
             "hvg_ids": np.asarray([g_ids[int(i)] for i in hvg_idx], dtype=str),
             "impute_mean": np.zeros(hvg_idx.size, dtype=np.float64),
-            "mean": ref_mean, "components": comps, "n_features": int(Z.shape[1]),
+            "mean": ref_mean, "components": comps.T.copy(), "n_features": int(Z.shape[1]),
         }
 
     # Pass 1: detect counts vs float_impute and accumulate exact per-gene sum & sum_sq for HVG(2000).
@@ -964,7 +964,7 @@ def fit_streamed_counts_pca(
         "hvg_ids": np.asarray([g_ids[int(i)] for i in hvg_idx], dtype=str),
         "impute_mean": np.zeros(hvg_idx.size, dtype=np.float64),
         "mean": ref_mean,
-        "components": comps,
+        "components": comps.T.copy(),
         "n_features": int(Z.shape[1]),
     }
     return Z, pbx_ref
