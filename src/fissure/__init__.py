@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-__version__ = "0.28.0"
+__version__ = "0.29.0"
 
 
 def _use_native() -> bool:
@@ -30,7 +30,8 @@ else:
     except ModuleNotFoundError as exc:
         if exc.name == "numba":
             raise ImportError(
-                "The pure-Python FISSURE fallback requires numba. "
+                "FISSURE has no compiled kernels here: no wheel fits this platform and no C++20 compiler was found "
+                "or it failed. The pure-Python fallback requires numba. "
                 "Install it with: pip install 'fissure-cluster[fallback]'"
             ) from exc
         raise

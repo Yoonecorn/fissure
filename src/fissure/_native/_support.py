@@ -129,7 +129,9 @@ class Rows:
         table = (_native.Block * len(blocks))()
         for entry, block in zip(table, blocks):
             held = self._held.get(id(block))
-            entry.rows, entry.count, entry.mean = block.rows.ctypes.data, block.count, block.mean.ctypes.data
+            if block.at is None:
+                block.at = block.rows.ctypes.data, block.mean.ctypes.data
+            entry.count, (entry.rows, entry.mean) = block.count, block.at
             if held is None:
                 entry.dense = entry.dense_factor = None
             else:
@@ -225,7 +227,7 @@ class Rows:
 class Block:
     """Rows of the measure about their mean, with their third radial moment."""
 
-    __slots__ = ("source", "rows", "count", "mean", "trace", "radial", "members", "square", "longest")
+    __slots__ = ("source", "rows", "count", "mean", "trace", "radial", "members", "square", "longest", "at")
 
     def __init__(self, source, rows, mean, trace, radial, members):
         self.source, self.rows, self.count, self.mean = source, rows, len(rows), mean
@@ -236,6 +238,7 @@ class Block:
         self.members = members
         self.square = None  # squared norm of the scatter matrix, measured when first needed
         self.longest = None
+        self.at = None  # addresses of rows and mean, which stay as they are
 
     def forms(self, vectors):
         """Quadratic form of the scatter matrix for every vector."""

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -49,26 +51,31 @@ def _compiler() -> list[str] | None:
     return None
 
 
-def _compile_targets(out_dir: Path) -> bool:
+PURE = "FISSURE is installed without its compiled kernels and needs numba: pip install 'fissure-cluster[fallback]'"
+
+
+@functools.lru_cache(maxsize=None)
+def _built() -> Path | None:
+    """The folder with the compiled libraries, or None. Compiled once: whether this works decides how the wheel is tagged."""
     if not CSRC.exists():
-        return False
+        return None
     cc = _compiler()
     if not cc:
         if "sdist" not in sys.argv:
-            warnings.warn("No C++20 compiler found; installing pure-Python FISSURE fallback.", stacklevel=2)
-        return False
+            warnings.warn(f"No C++20 compiler found. {PURE}", stacklevel=2)
+        return None
 
-    out_dir.mkdir(parents=True, exist_ok=True)
+    _built.folder = tempfile.TemporaryDirectory(prefix="fissure-build-")  # kept until the build ends
+    out_dir = Path(_built.folder.name)
     sysname = platform.system()
     machine = platform.machine().lower()
     ext = _lib_ext()
-    built_any = False
 
     if sysname == "Windows" and cc[0] == "cl":
         targets = [("libfissure", ["/std:c++20", "/O2", "/fp:precise", "/LD", "/EHsc"])]
     elif machine in ("x86_64", "amd64"):
         common = ["-std=c++20", "-O3", "-ffp-contract=off", "-fno-math-errno", "-fno-trapping-math", "-fPIC", "-shared"]
-        link = ["-pthread", "-ldl"] if sysname == "Linux" else (["-pthread"] if sysname == "Darwin" else [])
+        link = ["-pthread", "-ldl", "-s"] if sysname == "Linux" else (["-pthread"] if sysname == "Darwin" else [])
         targets = [
             ("libfissure", common + link),
             ("libfissure_x86-64-v3", common + ["-march=x86-64-v3"] + link),
@@ -76,7 +83,7 @@ def _compile_targets(out_dir: Path) -> bool:
         ]
     else:
         common = ["-std=c++20", "-O3", "-ffp-contract=off", "-fno-math-errno", "-fno-trapping-math", "-fPIC", "-shared"]
-        link = ["-pthread", "-ldl"] if sysname == "Linux" else (["-pthread"] if sysname == "Darwin" else [])
+        link = ["-pthread", "-ldl", "-s"] if sysname == "Linux" else (["-pthread"] if sysname == "Darwin" else [])
         targets = [("libfissure", common + link)]
 
     for name, flags in targets:
@@ -86,23 +93,31 @@ def _compile_targets(out_dir: Path) -> bool:
         else:
             cmd = [cc[0], *flags, str(CSRC), "-o", str(dest)]
         res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode == 0:
-            built_any = True
-        else:
-            warnings.warn(f"Optional native target {name} failed to build: {res.stderr[-400:]}", stacklevel=2)
-    return built_any
+        if res.returncode:
+            dest.unlink(missing_ok=True)
+            said = (res.stderr or res.stdout)[-400:]
+            if name == "libfissure":  # what every machine of this kind can run
+                warnings.warn(f"The kernels did not compile. {PURE}\n{said}", stacklevel=2)
+                return None
+            warnings.warn(f"Optional native target {name} failed to build: {said}", stacklevel=2)
+    return out_dir
 
 
 class build_py(_build_py):
     def run(self):
         super().run()
-        out_dir = Path(self.build_lib) / "fissure" / "_native"
-        _compile_targets(out_dir)
+        built = _built()
+        if built:
+            out_dir = Path(self.build_lib) / "fissure" / "_native"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for library in sorted(built.glob(f"*{_lib_ext()}")):
+                shutil.copy2(library, out_dir)
 
 
 class BinaryDistribution(Distribution):
     def has_ext_modules(self):
-        return _compiler() is not None
+        # Compile once: earlier steps, which only collect metadata, run in a process of their own.
+        return _built() is not None if {"bdist_wheel", "editable_wheel"} & set(sys.argv) else _compiler() is not None
 
 
 cmdclass = {"build_py": build_py}

@@ -11,6 +11,7 @@ Modes:
       PBMC 3k and Paul15 via Scanpy if installed; plus any local .h5ad files in --data-dir),
       runs FISSURE alongside installed textbook baselines (Leiden, HDBSCAN, PhenoGraph),
       verifies all 5 null classes, and saves <data-dir>/reproduce_summary.json.
+      Needs scikit-learn; --quick needs nothing beyond FISSURE itself.
 """
 
 from __future__ import annotations
@@ -24,10 +25,33 @@ from pathlib import Path
 
 import numpy as np
 from scipy import sparse
-from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
-from sklearn.neighbors import NearestNeighbors
+from scipy.spatial import cKDTree
+from scipy.special import xlogy
 
 from fissure import Fissure
+
+
+def _table(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """How many points have each pair of labels."""
+    a, b = np.unique(a, return_inverse=True)[1], np.unique(b, return_inverse=True)[1]
+    return np.bincount(a * (b.max() + 1) + b, minlength=(a.max() + 1) * (b.max() + 1)).reshape(a.max() + 1, -1)
+
+
+def adjusted_rand_score(a: np.ndarray, b: np.ndarray) -> float:
+    """Share of point pairs on which two labellings agree, less what chance gives (Hubert and Arabie)."""
+    t = _table(a, b).astype(np.float64)
+    pairs = lambda n: float(np.sum(n * (n - 1.0))) / 2.0
+    both, one, two, every = pairs(t), pairs(t.sum(axis=1)), pairs(t.sum(axis=0)), pairs(t.sum())
+    chance, most = one * two / every, (one + two) / 2.0
+    return 1.0 if most == chance else (both - chance) / (most - chance)
+
+
+def normalized_mutual_info_score(a: np.ndarray, b: np.ndarray) -> float:
+    """Mutual information over the mean entropy of two labellings."""
+    p = _table(a, b) / len(a)
+    entropy = lambda q: -float(np.sum(xlogy(q, q)))
+    one, two = entropy(p.sum(axis=1)), entropy(p.sum(axis=0))
+    return 1.0 if one + two == 0.0 else 2.0 * (one + two - entropy(p)) / (one + two)
 
 
 def _rss_mib() -> float:
@@ -162,8 +186,7 @@ def run_synthetic_recovery_suite(device: str = "auto", threads: int | None = Non
     rows, cols = [], []
     for b in range(2):
         idx_b = np.flatnonzero(batch_bb == b)
-        nn = NearestNeighbors(n_neighbors=8).fit(X_bio[idx_b])
-        _, ix = nn.kneighbors(X_bio)
+        ix = cKDTree(X_bio[idx_b]).query(X_bio, k=8)[1]
         for i in range(len(X_bb)):
             for j in idx_b[ix[i]]:
                 if j != i:
@@ -291,7 +314,7 @@ def run_public_open_datasets(data_dir: Path, device: str = "auto", threads: int 
             import anndata as ad
             for fp in h5_files:
                 a = ad.read_h5ad(fp)
-                rep = next((k for k in ("X_ventris", "X_scVI", "X_pca_harmony", "X_pca") if k in a.obsm), None)
+                rep = next((k for k in ("X_scVI", "X_pca_harmony", "X_pca") if k in a.obsm), None)
                 X_h = np.asarray(a.obsm[rep] if rep is not None else (a.X.toarray() if hasattr(a.X, "toarray") else a.X), dtype=np.float32)
                 y_col = next((c for c in ("cell_type", "celltype", "label", "labels", "louvain", "leiden") if c in a.obs), None)
                 if y_col is not None:

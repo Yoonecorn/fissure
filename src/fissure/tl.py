@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numbers
 import warnings
+from copy import copy as shallow_copy
 from typing import Any, Optional
 
 import numpy as np
@@ -12,19 +13,24 @@ from . import _BACKEND, Fissure
 from ._pbx import (
     _PBX_PCA_DIM_THRESHOLD,
     check_pbx_latent_compatibility,
+    counts_of,
     fit_pbx_counts_pca,
     is_pbx_source,
     read_pbx,
     read_pbx_identity,
     align_pbx_counts_raw,
     in_gene_order,
+    is_logged,
     transform_pbx_counts_pca,
+    values_of,
 )
 from ._provenance import build_provenance
 
 if _BACKEND == "native":
+    from ._native._core import _validate_n_clusters
     from ._native._device import resolve_device
 else:
+    from ._core import _validate_n_clusters
     from ._knn import resolve_device
 
 
@@ -277,12 +283,7 @@ def _depth_association(model: Fissure, lib: np.ndarray, source: str) -> dict:
 
 def _is_count_table(mat: Any) -> bool:
     """Whether every value is a non-negative whole number, read in slabs up to the first one that is not."""
-    held = getattr(mat, "data", None) if hasattr(mat, "tocsr") and hasattr(mat, "nnz") else None
-    if isinstance(held, np.ndarray):
-        mat = held[:, None]
-    for start in range(0, mat.shape[0], 4096 if held is None else 1 << 20):
-        part = mat[start : start + (4096 if held is None else 1 << 20)]
-        part = part.data if hasattr(part, "tocsr") else np.asarray(part)
+    for part in values_of(mat):
         if part.size and not (np.isfinite(part).all() and part.min() >= 0 and np.array_equal(part, np.trunc(part))):
             return False
     return True
@@ -303,7 +304,7 @@ def _reads_counts(adata: Any, use_rep: Optional[str]) -> bool:
 def _counts_pca(adata: Any):
     """Principal components of the genes of ``adata.X``, and what it takes to place other cells among them."""
     ids = [str(v) for v in adata.var_names]
-    return fit_pbx_counts_pca(adata.X, list(adata.var["gene_name"].astype(str)) if "gene_name" in adata.var else ids, ids)
+    return fit_pbx_counts_pca(counts_of(adata), list(adata.var["gene_name"].astype(str)) if "gene_name" in adata.var else ids, ids)
 
 
 def _is_backed_readonly(adata: Any) -> bool:
@@ -327,11 +328,9 @@ def _guard_backed_readonly(adata: Any, copy: bool, *, matrix: Any = None, force:
 
 
 def _linkage_cut_codes(codes: np.ndarray, linkage: np.ndarray, n_clusters: int, k_leaf: int) -> np.ndarray:
-    """Slice a coarser cut 1 <= n_clusters <= k_leaf directly from stored linkage matrix."""
+    """Slice a coarser cut directly from stored linkage matrix; more than ``k_leaf`` clusters are not stored."""
     k_req = int(n_clusters)
-    if k_req < 1 or k_req > k_leaf:
-        raise ValueError(f"n_clusters must be between 1 and {k_leaf}, got {k_req}.")
-    if k_req == k_leaf:
+    if k_req >= k_leaf:
         return np.asarray(codes, dtype=np.int32).copy()
     n_merges = k_leaf - k_req
     parent = list(range(k_leaf + len(linkage)))
@@ -364,7 +363,12 @@ def cut(
     key_added: Optional[str] = None,
     copy: bool = False,
 ) -> Optional[Any]:
-    """Slice a coarser hierarchy level directly from ``adata.uns[key]['linkage']`` without refitting."""
+    """Slice a coarser hierarchy level directly from ``adata.uns[key]['linkage']`` without refitting.
+
+    As in ``Fissure.cut``, a request for more clusters than are known gives those that are known.
+    The table keeps the clusters of the fit; to go beyond them, use ``Fissure.fit(...).cut(n_clusters)``.
+    """
+    n_clusters = _validate_n_clusters(n_clusters)
     target = (adata.to_memory() if getattr(adata, "isbacked", False) else adata.copy()) if copy else adata
     if key not in target.obs or key not in target.uns:
         raise KeyError(f"FISSURE results for key {key!r} not found in adata.obs/adata.uns.")
@@ -382,7 +386,7 @@ def cut(
         raise ValueError(f"obs[{key!r}] labels are not integer cluster codes in 0..{k_leaf - 1}.")
     cut_codes = _linkage_cut_codes(codes, linkage, n_clusters, k_leaf)
     out_key = key_added or f"{key}_{int(n_clusters)}"
-    target.obs[out_key] = _categorical(cut_codes, int(n_clusters))
+    target.obs[out_key] = _categorical(cut_codes, min(n_clusters, k_leaf))
     return target if copy else None
 
 
@@ -726,16 +730,19 @@ def _legacy_order(X: np.ndarray) -> np.ndarray:
     return np.lexsort(tuple(keys)).astype(np.int32)
 
 
-def _reconstruct_predictor(ref: Any, key_ref: str, device: str = "auto") -> Fissure:
+def _reconstruct_predictor(ref: Any, key_ref: str, device: str = "auto", n_threads: Optional[int] = None) -> Fissure:
     """Reconstruct a frozen Fissure predictor from an AnnData object (works after h5ad round-trip)."""
     if isinstance(ref, Fissure):
+        if n_threads is not None:
+            ref = shallow_copy(ref)
+            ref.n_threads = Fissure(n_threads=n_threads).n_threads
         return ref
     if not (hasattr(ref, "uns") and key_ref in ref.uns):
         raise ValueError("`ref` must be a fitted Fissure instance or an AnnData fitted with fissure.tl.fissure.")
     meta = ref.uns[key_ref]
     if "mean_ref" not in meta:
         raise ValueError(f"adata.uns[{key_ref!r}] lacks feature reference coordinates (fitted via graph or restrict_to); tl.predict() requires a full feature-space fit.")
-    model = Fissure(device=device)
+    model = Fissure(device=device, n_threads=n_threads)
     model._device_resolved_ = resolve_device(device)
     model.n_clusters_ = int(meta["n_clusters"])
     model.linkage_ = np.asarray(meta["linkage"], dtype=np.float64)
@@ -813,6 +820,35 @@ def _reconstruct_predictor(ref: Any, key_ref: str, device: str = "auto") -> Fiss
     return model
 
 
+def check_components(new: Any, ref: Any, values: np.ndarray) -> None:
+    """Refuse principal components that the new cells computed for themselves.
+
+    They have the name of the reference's but other axes. ``varm["PCs"]`` tells
+    where both tables have it. It can be left over from before the cells were
+    projected onto the reference: their own components have a mean of zero,
+    which projected cells miss by about a standard error.
+    """
+    if "PCs" not in new.varm or "PCs" not in ref.varm:
+        return
+    genes, at_new, at_ref = np.intersect1d(np.asarray(new.var_names, str), np.asarray(ref.var_names, str), return_indices=True)
+    values = np.asarray(values, np.float64)
+    own, theirs = np.asarray(new.varm["PCs"]), np.asarray(ref.varm["PCs"])
+    k = min(own.shape[1], theirs.shape[1], values.shape[1])
+    if len(values) < 2:
+        return
+    own, theirs = own[at_new, :k], theirs[at_ref, :k]
+    rounding = float(np.sqrt(np.finfo(np.float32).eps))
+    if np.allclose(own, theirs, rtol=0.0, atol=rounding * np.nanmax(np.abs(theirs), initial=0.0), equal_nan=True):
+        return
+    variance = values.var(axis=0)
+    varies = variance > 0.0
+    if varies.any() and np.mean(len(values) * values.mean(axis=0)[varies] ** 2 / variance[varies]) <= rounding:
+        raise ValueError(
+            "The new cells have principal components of their own: varm['PCs'] differs from the reference's. "
+            "Project them onto the reference first, for example with scanpy.tl.ingest(new, ref, embedding_method='pca')."
+        )
+
+
 def predict(
     adata_new: Any,
     ref: Any,
@@ -823,6 +859,7 @@ def predict(
     n_clusters: Optional[int] = None,
     device: str = "auto",
     copy: bool = False,
+    n_threads: Optional[int] = None,
 ) -> Optional[Any]:
     """
     Transfer labels from a fitted model or a saved AnnData reference.
@@ -849,7 +886,7 @@ def predict(
         if isinstance(q_pbx, dict) and q_pbx.get("file_id"):
             q_file_id = str(q_pbx["file_id"])
             q_shared_id = str(q_pbx.get("shared_latent_id", ""))
-    model = _reconstruct_predictor(ref, key_ref=key_ref, device=device)
+    model = _reconstruct_predictor(ref, key_ref=key_ref, device=device, n_threads=n_threads)
 
     ref_pbx = getattr(ref, "_pbx_ref", None) if isinstance(ref, Fissure) else ref.uns.get(key_ref, {}).get("pbx_ref")
     if use_rep is None and not isinstance(ref, Fissure):
@@ -867,7 +904,7 @@ def predict(
         or str(ref_pbx.get("rep", "")) == "counts_raw"
         or str(ref_pbx.get("rep", "")) == "counts_pca"
         # Components that the query made from its own counts have the same name but other axes.
-        and (source.get("use_rep") not in target.obsm or target.X is not None and _is_count_table(target.X))
+        and (source.get("use_rep") not in target.obsm or target.X is not None and (_is_count_table(target.X) or is_logged(target)))
     ):
         rrep = str(ref_pbx.get("rep", ""))
         if rrep == "latent":
@@ -878,7 +915,7 @@ def predict(
         elif rrep == "counts_pca":
             g_names = list(target.var["gene_name"].astype(str)) if "gene_name" in target.var else [str(v) for v in target.var_names]
             g_ids = [str(v) for v in target.var_names]
-            X_new = transform_pbx_counts_pca(target.X, g_names, g_ids, ref_pbx, query_file_id=q_file_id)
+            X_new = transform_pbx_counts_pca(target.X if from_pbx else counts_of(target, ref_pbx), g_names, g_ids, ref_pbx, query_file_id=q_file_id)
             name = "X_counts_pca" if source.get("use_rep") == "X_counts_pca" else "X_pca"
             if name not in target.obsm:
                 target.obsm[name] = X_new
@@ -892,6 +929,8 @@ def predict(
         X_new = _extract_matrix(target, source)
         if not isinstance(ref, Fissure) and use_rep is None and ("layer" in source or source.get("use_rep") == "X"):
             X_new = in_gene_order(X_new, target.var_names, ref.var_names)
+        if not isinstance(ref, Fissure) and source.get("use_rep") == ref.uns[key_ref]["params"].get("use_rep") == "X_pca":
+            check_components(target, ref, X_new)
     pred, conf, novelty, n_cats = model._transfer_cut(X_new, n_clusters)
     target.obs[key_added] = _categorical(pred, n_cats)
     target.obs[f"{key_added}_confidence"] = conf.astype(np.float32)

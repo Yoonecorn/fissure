@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import heapq
 import math
+import warnings
 from types import SimpleNamespace
 
 import numpy as np
@@ -294,3 +295,19 @@ def assemble(parts, into, joins, n):
         merges.append((top[i], top[j], margin))
         top[i] = leaves[-1] + len(merges) - 1
     return z, fine, merges
+
+def tell_few_rows(model) -> None:
+    """Say so where one cluster is all that a table of a few repeated rows can give.
+
+    With no more distinct rows than the pilot neighbourhood holds, each is a
+    neighbour of all others, and repeats leave no distance to compare theirs with.
+    """
+    n, rows = int(model.stats_["n_observations"]), int(model.stats_["n_graph_sites"])
+    if model.n_clusters_ == 1 and 1 < rows < n and rows <= 1 + math.ceil(2.0 * math.log(n)):
+        warnings.warn(
+            f"The table has only {rows} distinct rows, repeated exactly. There is no spread within them to judge "
+            "their distances by, so they are one cluster, as the categories of a one-hot column are. "
+            "If each distinct row is a group, use numpy.unique(X, axis=0, return_inverse=True).",
+            UserWarning,
+            stacklevel=3,
+        )

@@ -24,8 +24,12 @@ def _prediction_width(dilation, n, pilot, dimension):
     return math.ceil(min(n - 1, mass * (n / mass) ** (inverse / (1.0 + inverse))))
 
 
-def contacts(sites, count, dimension, spread=None, *, shell=True):
-    """Return the contact measure and (when ``shell=True``) the frozen prediction scale of each site."""
+def contacts(sites, count, dimension, spread=None, *, shell=True, known=None):
+    """Return the contact measure and (when ``shell=True``) the frozen prediction scale of each site.
+
+    ``known`` holds the ranked neighbours of a larger table in the same frame
+    and which of its sites these are.
+    """
     n = len(sites)
     pilot = min(n - 1, math.ceil(2.0 * math.log(n)))
     # Allocation estimate only. A wider supported width is always honoured.
@@ -38,13 +42,17 @@ def contacts(sites, count, dimension, spread=None, *, shell=True):
         # Reuse the ordered squared distances while they fit in the space
         # of two numerical tiles. Wider neighborhoods are remeasured.
         saved = np.empty((n, room)) if n * room * 8 <= 64 * 1024**2 else None
-        _native.call("fissure_ranked", sites.ref, spread, room, pilot, idx, radii, plain, dilation, saved)
+        if known is None or shell:
+            _native.call("fissure_ranked", sites.ref, spread, room, pilot, idx, radii, plain, dilation, saved)
+        else:
+            _native.call("fissure_ranked_among", sites.ref, spread, room, pilot, known[0], *known[0].shape, known[1], idx, radii, saved)
         clock_tau = np.empty(n, np.float64)
         active = np.zeros(1, np.int64)
         _native.serial("fissure_clock", idx, radii, n, room, pilot, clock_tau, active)
         has_clock = bool(active[0])
-        valid = None
+        valid, near = None, idx
         if has_clock:
+            near = idx.copy()
             if shell and plain is idx:
                 plain = idx.copy()
             valid = np.empty(n, np.int64)
@@ -62,12 +70,14 @@ def contacts(sites, count, dimension, spread=None, *, shell=True):
             break
         del radii
         room = max(probe, frozen)
+    graph = _native.Contacts(sites, spread, count, idx, columns, width, population, inverse, state, saved, clock_tau if has_clock else None)
+    graph.known = near, np.arange(n)
     if not shell:
-        return _native.Contacts(sites, spread, count, idx, columns, width, population, inverse, state, saved, clock_tau if has_clock else None), 0, None, None
+        return graph, 0, None, None
     rho, tau = np.empty(n), np.empty(n)
     _native.call("fissure_shell", sites.ref, plain, room, frozen, rho, tau)
     del plain
-    return _native.Contacts(sites, spread, count, idx, columns, width, population, inverse, state, saved, clock_tau if has_clock else None), frozen, rho, tau
+    return graph, frozen, rho, tau
 
 
 def query(reference, points, k):

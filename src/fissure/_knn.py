@@ -19,8 +19,10 @@ _TILE_BYTES = 128 * 1024**2
 def resolve_device(device: str = "auto") -> str:
     if device == "cpu":
         return device
+    if device == "gpu":
+        device = "cuda"
     if device not in ("auto", "cuda"):
-        raise ValueError(f"Unsupported device {device!r}; use 'auto', 'cpu' or 'cuda'.")
+        raise ValueError(f"Unsupported device {device!r}; use 'auto', 'cpu', 'cuda' or 'gpu'.")
     try:
         import torch
     except ImportError:

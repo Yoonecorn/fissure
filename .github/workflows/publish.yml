@@ -46,7 +46,7 @@ jobs:
           CIBW_SKIP: "*-musllinux_* pp* *-manylinux_i686"
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
-          MACOSX_DEPLOYMENT_TARGET: "15.0"
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
           CIBW_BEFORE_ALL_LINUX: "dnf install -y clang || yum install -y clang || true"
           CIBW_TEST_COMMAND: >
             python -c "import sys, numpy as np, fissure; assert fissure._BACKEND == 'native'; X = np.vstack([np.random.default_rng(0).standard_normal((150, 10)), np.random.default_rng(1).standard_normal((150, 10)) + 8.0]).astype(np.float32); m = fissure.Fissure(device='cpu').fit(X); assert m.n_clusters_ == 2; assert 'torch' not in sys.modules and 'numba' not in sys.modules"

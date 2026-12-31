@@ -1,52 +1,16 @@
 {
-  "adversarial_multiseed": {
-    "banana_2d_3k": "20/20",
-    "cauchy_5d_2k": "20/20",
-    "depth_gradient_scrna_10": "10/10",
-    "depth_preserving_scrna_10": "10/10",
-    "exp1_200k_d50": "1/1",
-    "gamma02_200k_d50": "1/1",
-    "gamma03_200k_d50": "1/1",
-    "gamma03_40k_d32": "1/1",
-    "gamma05_10k_d30": "1/1",
-    "gamma05_200k_d50": "1/1",
-    "gamma1_40k_d32": "1/1",
-    "gamma2_200k_d50": "1/1",
-    "laplace_200k_d10": "1/1",
-    "laplace_60k_d10": "1/1",
-    "line_density_48": "48/48",
-    "lognormal05_200k_d50": "1/1",
-    "lognormal10_10k_d30": "1/1",
-    "ring_10d_2k": "20/20",
-    "student_t3_200k_d50": "1/1",
-    "traj_density_192": "191/192",
-    "weibull05_200k_d50": "1/1",
-    "weibull07_200k_d50": "1/1"
-  },
   "blind_holdout": {
     "human_lung": {
       "D": 50,
       "N": 32472,
       "methods": {
         "fissure_cpu": {
-          "ari": 0.557,
-          "gpu_cpu_ari": 1.0,
-          "k_pred": 46,
-          "nmi": 0.7454,
+          "ari": 0.552,
+          "k_pred": 45,
+          "nmi": 0.7427,
           "noise_frac": 0.0,
           "rare_f1": 0.8043,
-          "time_s": 5.95,
-          "macro_f1": 0.6917,
-          "k": 46
-        },
-        "fissure_gpu": {
-          "ari": 0.5524,
-          "k_pred": 43,
-          "nmi": 0.7435,
-          "noise_frac": 0.0,
-          "rare_f1": 0.8043,
-          "time_s": 3.58,
-          "macro_f1": 0.6969
+          "time_s": 5.06
         },
         "hdbscan_15": {
           "ari": 0.2135,
@@ -121,23 +85,11 @@
       "methods": {
         "fissure_cpu": {
           "ari": 0.416,
-          "gpu_cpu_ari": 1.0,
           "k_pred": 39,
           "nmi": 0.6941,
           "noise_frac": 0.0,
           "rare_f1": 0.4325,
-          "time_s": 3.22,
-          "macro_f1": 0.5974,
-          "k": 39
-        },
-        "fissure_gpu": {
-          "ari": 0.4157,
-          "k_pred": 36,
-          "nmi": 0.693,
-          "noise_frac": 0.0,
-          "rare_f1": 0.4325,
-          "time_s": 1.95,
-          "macro_f1": 0.5969
+          "time_s": 2.52
         },
         "hdbscan_15": {
           "ari": 0.1113,
@@ -212,23 +164,11 @@
       "methods": {
         "fissure_cpu": {
           "ari": 0.1695,
-          "gpu_cpu_ari": 1.0,
           "k_pred": 4,
           "nmi": 0.427,
           "noise_frac": 0.0,
           "rare_f1": 0.0216,
-          "time_s": 0.54,
-          "macro_f1": 0.2804,
-          "k": 4
-        },
-        "fissure_gpu": {
-          "ari": 0.1695,
-          "k_pred": 4,
-          "nmi": 0.427,
-          "noise_frac": 0.0,
-          "rare_f1": 0.0216,
-          "time_s": 0.5,
-          "macro_f1": 0.2804
+          "time_s": 0.26
         },
         "hdbscan_15": {
           "ari": 0.2382,
@@ -303,23 +243,11 @@
       "methods": {
         "fissure_cpu": {
           "ari": 0.9382,
-          "gpu_cpu_ari": 1.0,
           "k_pred": 8,
           "nmi": 0.9191,
           "noise_frac": 0.0,
           "rare_f1": 0.9286,
-          "time_s": 0.31,
-          "macro_f1": 0.9546,
-          "k": 8
-        },
-        "fissure_gpu": {
-          "ari": 0.9382,
-          "k_pred": 8,
-          "nmi": 0.9191,
-          "noise_frac": 0.0,
-          "rare_f1": 0.9286,
-          "time_s": 0.47,
-          "macro_f1": 0.9546
+          "time_s": 0.19
         },
         "hdbscan_15": {
           "ari": 0.0,
@@ -389,193 +317,52 @@
       "true_K": 8
     }
   },
-  "date": "2026-12-30",
+  "date": "2026-12-31",
   "dev_fissure_cpu": {
     "fmnist_70k": {
       "ari": 0.4452,
-      "gpu_cpu_ari": 1.0,
       "k_pred": 11,
       "nmi": 0.6591,
       "noise_frac": 0.0,
-      "time_s": 17.49,
-      "macro_f1": 0.6102,
-      "k": 11
+      "time_s": 13.33
     },
     "heart_60k": {
-      "ari": 0.2345,
-      "gpu_cpu_ari": 1.0,
-      "k_pred": 59,
-      "nmi": 0.6002,
+      "ari": 0.2344,
+      "k_pred": 58,
+      "nmi": 0.5996,
       "noise_frac": 0.0,
-      "rare_f1": 0.3095,
-      "time_s": 11.37,
-      "macro_f1": 0.3178,
-      "k": 59
+      "rare_f1": 0.3018,
+      "time_s": 9.33
     },
     "hierarchical_tree_30k": {
       "ari": 1.0,
-      "gpu_cpu_ari": 1.0,
       "k_pred": 60,
-      "leaf_ari": 1.0,
-      "mid_ari": 1.0,
       "nmi": 1.0,
       "noise_frac": 0.0,
-      "super_ari": 1.0,
-      "time_s": 1.16
+      "time_s": 1.13
     },
     "hydra_22k": {
       "ari": 0.656,
-      "gpu_cpu_ari": 1.0,
       "k_pred": 32,
       "nmi": 0.8361,
       "noise_frac": 0.0,
       "rare_f1": 0.6073,
-      "time_s": 4.56,
-      "macro_f1": 0.6878,
-      "k": 32
+      "time_s": 3.33
     },
     "immune_33k": {
       "ari": 0.4374,
-      "gpu_cpu_ari": 1.0,
       "k_pred": 41,
       "nmi": 0.6964,
       "noise_frac": 0.0,
       "rare_f1": 0.7281,
-      "time_s": 5.39,
-      "macro_f1": 0.6006,
-      "k": 41
+      "time_s": 4.74
     },
     "mnist_70k": {
       "ari": 0.9186,
-      "gpu_cpu_ari": 1.0,
       "k_pred": 10,
       "nmi": 0.9059,
       "noise_frac": 0.0,
-      "time_s": 14.81,
-      "macro_f1": 0.9621,
-      "k": 10
-    },
-    "multiscale_imbalanced_40k": {
-      "ari": 1.0,
-      "gpu_cpu_ari": 1.0,
-      "k_pred": 26,
-      "nmi": 1.0,
-      "noise_frac": 0.0,
-      "rare_f1": 1.0,
-      "time_s": 1.31
-    },
-    "null_aniso_gauss_10k": {
-      "gpu_cpu_ari": 1.0,
-      "k_pred": 1,
-      "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 0.24
-    },
-    "null_iso_gauss_10k": {
-      "gpu_cpu_ari": 1.0,
-      "k_pred": 1,
-      "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 0.26
-    },
-    "null_smooth_traj_10k": {
-      "gpu_cpu_ari": 1.0,
-      "k_pred": 1,
-      "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 0.22
-    },
-    "null_student_t_10k": {
-      "gpu_cpu_ari": 1.0,
-      "k_pred": 1,
-      "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 0.28
-    },
-    "null_swiss_roll_3d_15k": {
-      "gpu_cpu_ari": 1.0,
-      "k_pred": 1,
-      "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 0.54
-    },
-    "null_uniform_sheet_10k": {
-      "gpu_cpu_ari": 1.0,
-      "k_pred": 1,
-      "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 0.42
-    },
-    "rare_extreme_50k": {
-      "ari": 0.9867,
-      "giant_dom": 0.9999,
-      "giant_splits": 1,
-      "gpu_cpu_ari": 1.0,
-      "k_pred": 6,
-      "nmi": 0.973,
-      "noise_frac": 0.0,
-      "rare_f1": 0.9815,
-      "time_s": 15.03
-    }
-  },
-  "dev_fissure_gpu": {
-    "fmnist_70k": {
-      "ari": 0.4451,
-      "k_pred": 10,
-      "nmi": 0.6591,
-      "noise_frac": 0.0,
-      "time_s": 6.29,
-      "macro_f1": 0.6101,
-      "k": 10
-    },
-    "heart_60k": {
-      "ari": 0.2348,
-      "k_pred": 54,
-      "nmi": 0.6,
-      "noise_frac": 0.0,
-      "rare_f1": 0.3023,
-      "time_s": 5.83,
-      "macro_f1": 0.3135,
-      "k": 54
-    },
-    "hierarchical_tree_30k": {
-      "ari": 1.0,
-      "k_pred": 60,
-      "leaf_ari": 1.0,
-      "mid_ari": 1.0,
-      "nmi": 1.0,
-      "noise_frac": 0.0,
-      "super_ari": 1.0,
-      "time_s": 2.22
-    },
-    "hydra_22k": {
-      "ari": 0.6565,
-      "k_pred": 31,
-      "nmi": 0.8367,
-      "noise_frac": 0.0,
-      "rare_f1": 0.607,
-      "time_s": 2.47,
-      "macro_f1": 0.6881,
-      "k": 31
-    },
-    "immune_33k": {
-      "ari": 0.4376,
-      "k_pred": 40,
-      "nmi": 0.6968,
-      "noise_frac": 0.0,
-      "rare_f1": 0.7281,
-      "time_s": 3.2,
-      "macro_f1": 0.6006,
-      "k": 40
-    },
-    "mnist_70k": {
-      "ari": 0.9176,
-      "k_pred": 10,
-      "nmi": 0.9049,
-      "noise_frac": 0.0,
-      "time_s": 3.68,
-      "macro_f1": 0.9616,
-      "k": 10
+      "time_s": 12.72
     },
     "multiscale_imbalanced_40k": {
       "ari": 1.0,
@@ -583,86 +370,62 @@
       "nmi": 1.0,
       "noise_frac": 0.0,
       "rare_f1": 1.0,
-      "time_s": 1.89
+      "time_s": 1.33
     },
     "null_aniso_gauss_10k": {
       "k_pred": 1,
       "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 0.49
+      "null_pass": true
     },
     "null_iso_gauss_10k": {
       "k_pred": 1,
       "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 1.17
+      "null_pass": true
     },
     "null_smooth_traj_10k": {
       "k_pred": 1,
       "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 0.45
+      "null_pass": true
     },
     "null_student_t_10k": {
       "k_pred": 1,
       "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 0.53
+      "null_pass": true
     },
     "null_swiss_roll_3d_15k": {
       "k_pred": 1,
       "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 0.85
+      "null_pass": true
     },
     "null_uniform_sheet_10k": {
       "k_pred": 1,
       "noise_frac": 0.0,
-      "null_pass": true,
-      "time_s": 0.63
+      "null_pass": true
     },
     "rare_extreme_50k": {
       "ari": 0.9867,
       "giant_dom": 0.9999,
-      "giant_splits": 1,
       "k_pred": 6,
       "nmi": 0.973,
       "noise_frac": 0.0,
       "rare_f1": 0.9815,
-      "time_s": 1.16
+      "time_s": 9.8
     }
   },
   "external_validation": {
-    "digits_pca30": {
-      "D": 30,
-      "N": 1797,
-      "ari": 0.8756,
-      "k_pred": 12
-    },
     "trachea_gse103354": {
-      "D": 50,
       "N": 7193,
-      "ari": 0.7127,
-      "ionocyte_30refits_found": "30/30",
-      "ionocyte_30refits_min_med": [
-        0.72,
-        0.762
-      ],
-      "ionocyte_f1": 0.7619,
+      "D": 50,
       "k_pred": 11,
-      "neuroendocrine_f1": 0.8434,
-      "nmi": 0.6822,
+      "ari": 0.7127,
       "tuft_f1": 0.8811,
-      "not_rerun_on_this_version": [
-        "ionocyte_30refits_found",
-        "ionocyte_30refits_min_med"
-      ]
+      "neuroendocrine_f1": 0.8434,
+      "ionocyte_f1": 0.7619
     }
   },
   "hardware": {
-    "cpu": "8-core x86-64 (AVX2/AVX-512 native C++20)",
-    "gpu_megascale": "NVIDIA H100 (80 GB) for 10M; NVIDIA L4 (24 GB) for 20M/100M",
-    "gpu_primary": "NVIDIA L4 (24 GB)"
+    "cpu": "x86-64 machines with 4 or 8 virtual CPUs; the number is part of each entry's name or note",
+    "gpu": "one NVIDIA L4 (24 GB)"
   },
   "hierarchy_consistency": {
     "hierarchical_tree_30k": {
@@ -687,913 +450,89 @@
     }
   },
   "megascale": {
-    "atlas_100M_50_l4_grouped40": {
-      "ari": 1.0,
-      "d": 50,
-      "host_rss_gib": 16.38,
-      "k_pred": 40,
-      "n": 100000000,
-      "vram_gib": 11.34,
-      "wall_s": 261.3
-    },
-    "atlas_10M_20cls_rare": {
-      "ari": 1.0,
-      "d": 32,
-      "host_rss_mib": 4063.48,
-      "k_pred": 20,
-      "n": 10000000,
-      "rare_f1": 1.0,
-      "vram_gib": 1.39,
-      "wall_s": 47.65,
-      "gpu": "NVIDIA L4 24 GB"
-    },
     "atlas_1M_20cls_rare": {
       "ari": 1.0,
       "d": 32,
-      "host_rss_mib": 1601.97,
+      "host_rss_mib": 1691.74,
       "k_pred": 20,
       "n": 1000000,
       "rare_f1": 1.0,
       "vram_gib": 0.75,
-      "wall_s": 29.79,
+      "wall_s": 29.95,
       "gpu": "NVIDIA L4 24 GB"
-    },
-    "connected_100M_50_l4_3rep": {
-      "d": 50,
-      "host_rss_gib": 7.15,
-      "k_pred": 1,
-      "n": 100000000,
-      "vram_gib": 20.84,
-      "wall_s": 123.0
-    },
-    "nested_10M_24cls": {
-      "d": 32,
-      "host_rss_mib": 3274.0,
-      "k_pred": 23,
-      "macro_f1": 0.961,
-      "n": 10000000,
-      "rare_005_f1": 0.927,
-      "vram_gib": 2.27,
-      "wall_s": 15.59
-    }
-  },
-  "megascale_gpu": {
-    "atlas_100M_50_stream": {
-      "ari": 1.0,
-      "d": 50,
-      "host_rss_gib": 16.38,
-      "k": 40,
-      "n": 100000000,
-      "peak_vram_gib": 11.34,
-      "time_s": 261.3
     },
     "atlas_10M_20cls_rare": {
       "ari": 1.0,
       "d": 32,
-      "host_rss_mib": 4063.48,
-      "k": 20,
+      "host_rss_mib": 4103.89,
+      "k_pred": 20,
       "n": 10000000,
-      "peak_vram_gib": 2.34,
       "rare_f1": 1.0,
-      "time_s": 13.51,
-      "gpu_note": "v0.16.0 H100 reference; v0.23.0 paired NVIDIA L4 measurement (59.25 s, 1.29 GiB VRAM) is recorded in megascale.atlas_10M_20cls_rare",
-      "wall_s": 47.65,
-      "peak_rss_gib": 3.97,
-      "vram_gib": 1.39
-    },
-    "atlas_1M_20cls_rare": {
-      "ari": 1.0,
-      "d": 32,
-      "host_rss_mib": 1601.97,
-      "k": 20,
-      "n": 1000000,
-      "peak_vram_gib": 1.51,
-      "rare_f1": 1.0,
-      "time_s": 5.24,
-      "wall_s": 29.79,
-      "peak_rss_gib": 1.56,
-      "vram_gib": 0.75
-    },
-    "nested_10M_24cls": {
-      "d": 32,
-      "host_rss_mib": 3274.0,
-      "k": 23,
-      "macro_f1": 0.961,
-      "n": 10000000,
-      "peak_vram_gib": 2.27,
-      "rare_005_f1": 0.927,
-      "time_s": 15.59
-    },
+      "vram_gib": 1.39,
+      "wall_s": 45.3,
+      "gpu": "NVIDIA L4 24 GB"
+    }
+  },
+  "megascale_gpu": {
     "null_1M_32d": {
-      "d": 32,
-      "host_rss_mib": 807.31,
-      "k": 1,
       "n": 1000000,
-      "peak_vram_gib": 0.91,
-      "time_s": 1.61,
-      "wall_s": 4.91,
+      "d": 32,
       "k_pred": 1,
+      "wall_s": 4.8,
+      "host_rss_mib": 822.13,
       "vram_gib": 0.58
     }
   },
-  "online_predict_and_ood": {
-    "hydra_22k": {
-      "cells_per_s": 48693.7,
-      "k": 28,
-      "n_ood": 967,
-      "n_test": 4348,
-      "n_train": 17392,
-      "ood_auroc": 0.9635,
-      "predict_s": 0.0893,
-      "test_ari": 0.5776,
-      "test_nmi": 0.8164,
-      "train_ari": 0.5873
-    },
-    "mnist_70k": {
-      "cells_per_s": 93712.6,
-      "k": 8,
-      "n_ood": 13948,
-      "n_test": 11211,
-      "n_train": 44841,
-      "ood_auroc": 0.9491,
-      "predict_s": 0.1197,
-      "test_ari": 0.9532,
-      "test_nmi": 0.9394,
-      "train_ari": 0.9345
-    }
-  },
-  "subsample_stability_99pct": {
-    "fmnist_70k": {
-      "max_k": 11,
-      "median_ari": 0.4966,
-      "min_k": 8
-    },
-    "heart_60k": {
-      "max_k": 57,
-      "median_ari": 0.2354,
-      "min_k": 52
-    },
-    "human_lung": {
-      "max_k": 37,
-      "median_ari": 0.4832,
-      "min_k": 33
-    },
-    "human_pancreas": {
-      "max_k": 27,
-      "median_ari": 0.4346,
-      "min_k": 24
-    },
-    "hydra_22k": {
-      "max_k": 30,
-      "median_ari": 0.6435,
-      "min_k": 29
-    },
-    "immune_33k": {
-      "max_k": 39,
-      "median_ari": 0.4275,
-      "min_k": 38
-    },
-    "mnist_70k": {
-      "max_k": 11,
-      "median_ari": 0.9185,
-      "min_k": 10
-    },
-    "paul15": {
-      "max_k": 6,
-      "median_ari": 0.2303,
-      "min_k": 5
-    },
-    "pbmc3k": {
-      "max_k": 8,
-      "median_ari": 0.9392,
-      "min_k": 8
-    }
-  },
-  "subsample_stability_99pct_10x": {
-    "heart_60k": {
-      "max_k": 57,
-      "median_ari": 0.2354,
-      "min_k": 52
-    },
-    "human_lung": {
-      "max_k": 37,
-      "median_ari": 0.4832,
-      "min_k": 33
-    },
-    "human_pancreas": {
-      "max_k": 27,
-      "median_ari": 0.4346,
-      "min_k": 24
-    },
-    "hydra_22k": {
-      "max_k": 30,
-      "median_ari": 0.6435,
-      "min_k": 29
-    },
-    "immune_33k": {
-      "max_k": 39,
-      "median_ari": 0.4275,
-      "min_k": 38
-    },
-    "mnist_70k": {
-      "max_k": 11,
-      "median_ari": 0.9185,
-      "min_k": 10
-    },
-    "pbmc3k": {
-      "max_k": 8,
-      "median_ari": 0.9392,
-      "min_k": 8
-    }
-  },
-  "version": "0.28.0",
+  "version": "0.29.0",
   "accuracy_measured_on": {
-    "dev_fissure_cpu": "0.28.0",
-    "dev_fissure_gpu": "0.19.2 or earlier",
-    "blind_holdout.fissure_cpu": "0.28.0",
-    "blind_holdout.fissure_gpu": "0.19.2 or earlier",
-    "hierarchy_consistency": "0.23.0",
-    "megascale.atlas_1M_20cls_rare": "0.28.0",
-    "megascale.atlas_10M_20cls_rare": "0.28.0",
-    "megascale_gpu.null_1M_32d": "0.28.0",
-    "external_validation.trachea_gse103354": "0.23.0",
-    "note": "Run on 0.28.0: the nine real tables, the simulated tables of dev_fissure_cpu, the 17 open single-cell sets, six large atlases, and the 1M, 10M, 40M and 150M tables. The three simulated tables with groups were timed on a shared machine with 4 threads."
-  },
-  "open17_v0170": {
-    "composite": 0.783219,
-    "mean_ari": 0.75698,
-    "mean_nmi": 0.798709,
-    "mean_macro_f1": 0.793967,
-    "mean_rare_f1": 0.572815,
-    "mean_k_error": 0.3121,
-    "n_collapsed": 0,
-    "ood_5pair_auroc": 0.848786,
-    "rare_5": {
-      "macosko2015_retina": 0.236238,
-      "zheng_facs_rare_0p2pct": 0.876263,
-      "davie2018_drosophila_57k": 0.372039,
-      "zheng2017_pbmc68k": 0.414293,
-      "zheng_facs_rare_0p5pct": 0.965241
-    },
-    "open17_matched_incumbents_rare_f1": {
-      "fissure_v0161": 0.426756,
-      "phenograph": 0.464,
-      "leiden_default": 0.497,
-      "fissure_v0170": 0.572815
-    }
-  },
-  "open17_v0190": {
-    "composite": 0.790382,
-    "mean_ari": 0.766393,
-    "mean_nmi": 0.806064,
-    "mean_macro_f1": 0.798691,
-    "mean_rare_f1_5sets": 0.57364,
-    "mean_k_error": 0.304257,
-    "n_collapsed": 0,
-    "ood_5pair_auroc": 0.848786,
-    "rare_5sets": {
-      "zheng_facs_rare_0p2pct": 0.876263,
-      "zheng_facs_rare_0p5pct": 0.965241,
-      "zheng2017_pbmc68k": 0.414293,
-      "davie2018_drosophila_57k": 0.379093,
-      "macosko2015_retina": 0.233308
-    },
-    "nulls": {
-      "kofn_36_fp": 0,
-      "multi_onehot_24_fp": 0,
-      "multi_onehot_252_fp": 0,
-      "kofn_138_fp": 0,
-      "curve50d_5k_10_fp": 0,
-      "cd14_40_fp": 0,
-      "poisson_24_fp": 0,
-      "swiss_roll_5_fp": 0,
-      "onehot_12_fp": 0,
-      "const_density_6_fp": 0
-    }
-  },
-  "open17_v0191": {
-    "composite": 0.790422,
-    "mean_ari": 0.766421,
-    "mean_nmi": 0.806151,
-    "mean_macro_f1": 0.798694,
-    "mean_rare_f1_5sets": 0.57364,
-    "mean_k_error": 0.300461,
-    "n_collapsed": 0,
-    "ood_5pair_auroc": 0.848786,
-    "rare_5sets": {
-      "zheng_facs_rare_0p2pct": 0.876263,
-      "zheng_facs_rare_0p5pct": 0.965241,
-      "zheng2017_pbmc68k": 0.414293,
-      "davie2018_drosophila_57k": 0.379093,
-      "macosko2015_retina": 0.233308
-    },
-    "nulls": {
-      "kofn_36_fp": 0,
-      "multi_onehot_24_fp": 0,
-      "multi_onehot_252_fp": 0,
-      "kofn_138_fp": 0,
-      "curve50d_5k_10_fp": 0,
-      "cd14_40_fp": 0,
-      "poisson_24_fp": 0,
-      "swiss_roll_5_fp": 0,
-      "onehot_12_fp": 0,
-      "const_density_6_fp": 0
-    },
-    "mean_rare_f1": 0.57364
-  },
-  "v0191_paired_spot_8vcpu": {
-    "readme9_cpu_s_v0190": {
-      "pbmc3k": 0.11,
-      "paul15": 0.11,
-      "human_pancreas": 1.0,
-      "human_lung": 2.03,
-      "hydra_22k": 1.37,
-      "immune_33k": 2.07,
-      "heart_60k": 4.37,
-      "mnist_70k": 4.4,
-      "fmnist_70k": 5.06
-    },
-    "readme9_cpu_s_v0191": {
-      "pbmc3k": 0.11,
-      "paul15": 0.13,
-      "human_pancreas": 1.08,
-      "human_lung": 2.27,
-      "hydra_22k": 1.53,
-      "immune_33k": 2.3,
-      "heart_60k": 4.71,
-      "mnist_70k": 4.85,
-      "fmnist_70k": 5.59
-    },
-    "readme9_exact_sha_matches": 9,
-    "zeisel_gene_shuffle_15_fp": {
-      "v0190": 0,
-      "v0191": 0
-    },
-    "unequal_product_42_fp": {
-      "v0190": 42,
-      "v0191": 0
-    },
-    "doubled_product_12_hit": {
-      "v0190": 12,
-      "v0191": 12
-    },
-    "uneven_bernoulli_18_fp": {
-      "v0190": 4,
-      "v0191": 0
-    },
-    "kofn_small_k2_30_fp": {
-      "v0190": 14,
-      "v0191": 1
-    },
-    "skewed_50d_40k_200k_18_fp": {
-      "v0190": 7,
-      "v0191": 7
-    },
-    "wide_tables": {
-      "3000x2000": {
-        "v0.19.0": {
-          "K": 1,
-          "wall_s": 1.8,
-          "vmhwm_gb": 0.246
-        },
-        "v0.19.1": {
-          "K": 1,
-          "wall_s": 2.7,
-          "vmhwm_gb": 0.291
-        }
-      },
-      "10000x2000": {
-        "v0.19.0": {
-          "K": 1,
-          "wall_s": 4.55,
-          "vmhwm_gb": 0.313
-        },
-        "v0.19.1": {
-          "K": 1,
-          "wall_s": 7.63,
-          "vmhwm_gb": 0.576
-        }
-      },
-      "30000x2000": {
-        "v0.19.0": {
-          "K": 1,
-          "wall_s": 12.5,
-          "vmhwm_gb": 0.554
-        },
-        "v0.19.1": {
-          "K": 1,
-          "wall_s": 23.91,
-          "vmhwm_gb": 1.563
-        }
-      },
-      "3000x8000": {
-        "v0.19.0": {
-          "K": 1,
-          "wall_s": 29.45,
-          "vmhwm_gb": 0.932
-        },
-        "v0.19.1": {
-          "K": 1,
-          "wall_s": 36.08,
-          "vmhwm_gb": 1.192
-        }
-      },
-      "3000x20000": {
-        "v0.19.0": {
-          "K": 1,
-          "wall_s": 69.51,
-          "vmhwm_gb": 1.755
-        },
-        "v0.19.1": {
-          "K": 1,
-          "wall_s": 60.9,
-          "vmhwm_gb": 1.893
-        }
-      }
-    }
-  },
-  "open17_v0192": {
-    "composite": 0.79054,
-    "ari": 0.766584,
-    "nmi": 0.806287,
-    "macro_f1": 0.79875,
-    "rare_f1": 0.573852,
-    "abs_log_k_error": 0.299032,
-    "rare_5sets": {
-      "macosko2015_retina": 0.233308,
-      "davie2018_drosophila_57k": 0.380157,
-      "zheng2017_pbmc68k": 0.414293,
-      "zheng_facs_rare_0p2pct": 0.876263,
-      "zheng_facs_rare_0p5pct": 0.965241
-    }
-  },
-  "starbursts_v0192": {
-    "skewed_50d_40k_200k_fp": 0,
-    "skewed_50d_40k_200k_total": 18,
-    "gamma_0p22_40kx32_fp": 0,
-    "gamma_0p22_40kx32_total": 3,
-    "lognormal_1p5_40kx50_fp": 0,
-    "lognormal_1p5_200kx50_fp": 0,
-    "rare50k_0p05pct_k": 6,
-    "rare50k_0p05pct_ari": 0.9983,
-    "weibull_0p65_shift8_preserved": "3/3 (K=75)"
-  },
-  "open17_v0200": {
-    "composite": 0.793176,
-    "mean_ari": 0.768503,
-    "mean_nmi": 0.806992,
-    "mean_macro_f1": 0.804032,
-    "mean_rare_f1": 0.597918,
-    "mean_k_error": 0.331708,
-    "cpu_8vcpu_total_wall_s": 32.352,
-    "l4_gpu_total_wall_s": 58.04,
-    "l4_gpu_vmhwm_mb": 943.61,
-    "l4_gpu_peak_vram_mb": 197.0,
-    "rare_5sets": {
-      "macosko2015_retina": 0.3129,
-      "davie2018_drosophila_57k": 0.4209,
-      "zheng2017_pbmc68k": 0.4143,
-      "zheng_facs_rare_0p2pct": 0.8763,
-      "zheng_facs_rare_0p5pct": 0.9652
-    }
-  },
-  "v0200_l4_hard8gib": {
-    "cg_limit_bytes": 8589934592,
-    "40M_x_50_null": {
-      "K": 1,
-      "wall_s": 41.05,
-      "vmhwm_gib": 2.783,
-      "vram_gib": 0.192,
-      "combined_gib": 2.975
-    },
-    "150M_x_50_40cls": {
-      "K": 40,
-      "exact_ari1": true,
-      "wall_s": 876.05,
-      "write_s": 161.1,
-      "vmhwm_gib": 6.746,
-      "vram_gib": 0.19,
-      "combined_gib": 6.937
-    }
-  },
-  "open17_v0201": {
-    "composite": 0.793176,
-    "mean_ari": 0.768503,
-    "mean_nmi": 0.806992,
-    "mean_macro_f1": 0.804032,
-    "mean_rare_f1": 0.597918,
-    "mean_k_error": 0.331708,
-    "cpu_8vcpu_total_wall_s": 35.2527,
-    "cpu_8vcpu_median_wall_s": 0.5001,
-    "cpu_8vcpu_vmhwm_gb": 0.566,
-    "l4_gpu_total_wall_s": 67.4152,
-    "l4_gpu_median_wall_s": 1.0939,
-    "l4_gpu_vmhwm_mb": 855.42,
-    "l4_gpu_peak_vram_mb": 359.0,
-    "rare_5sets": {
-      "macosko2015_retina": 0.312891,
-      "davie2018_drosophila_57k": 0.420901,
-      "zheng2017_pbmc68k": 0.414293,
-      "zheng_facs_rare_0p2pct": 0.876263,
-      "zheng_facs_rare_0p5pct": 0.965241
-    }
-  },
-  "open17_v0210": {
-    "composite": 0.79294,
-    "mean_ari": 0.767662,
-    "mean_nmi": 0.807107,
-    "mean_macro_f1": 0.80405,
-    "mean_rare_f1": 0.599078,
-    "mean_k_error": 0.334942,
-    "cpu_8vcpu_total_wall_s": 35.5785,
-    "cpu_8vcpu_median_wall_s": 0.3473,
-    "cpu_8vcpu_vmhwm_gb": 0.548,
-    "l4_gpu_total_wall_s": 63.9019,
-    "l4_gpu_median_wall_s": 0.6931,
-    "l4_gpu_vmhwm_mb": 832.48,
-    "l4_gpu_peak_vram_mb": 359.0,
-    "rare_5sets": {
-      "macosko2015_retina": 0.312891,
-      "davie2018_drosophila_57k": 0.426705,
-      "zheng2017_pbmc68k": 0.414293,
-      "zheng_facs_rare_0p2pct": 0.876263,
-      "zheng_facs_rare_0p5pct": 0.965241
-    }
-  },
-  "readme9_v0210": {
-    "mean_ari": 0.530177,
-    "mean_nmi": 0.720119,
-    "mean_macro_f1": 0.632961,
-    "mean_rare_f1": 0.546308,
-    "cpu_8vcpu_total_wall_s": 30.1769,
-    "cpu_8vcpu_median_wall_s": 3.2592,
-    "cpu_8vcpu_vmhwm_gb": 0.662,
-    "per": {
-      "pbmc3k": {
-        "K": 8,
-        "ari": 0.938241,
-        "nmi": 0.91911,
-        "mf1": 0.954568,
-        "rf1": 0.928571,
-        "s": 0.1648,
-        "sha": "e7ff4a5c59f54fd3"
-      },
-      "paul15": {
-        "K": 4,
-        "ari": 0.169464,
-        "nmi": 0.427025,
-        "mf1": 0.280352,
-        "rf1": 0.021575,
-        "s": 0.2157,
-        "sha": "3623302732ac3d0d"
-      },
-      "human_pancreas": {
-        "K": 39,
-        "ari": 0.41599,
-        "nmi": 0.694093,
-        "mf1": 0.597422,
-        "rf1": 0.432503,
-        "s": 2.0926,
-        "sha": "f4e9da737316bfa3"
-      },
-      "human_lung": {
-        "K": 45,
-        "ari": 0.552121,
-        "nmi": 0.742655,
-        "mf1": 0.690294,
-        "rf1": 0.804348,
-        "s": 3.7836,
-        "sha": "b11543694f1a494c"
-      },
-      "hydra_22k": {
-        "K": 32,
-        "ari": 0.655995,
-        "nmi": 0.836078,
-        "mf1": 0.687753,
-        "rf1": 0.607281,
-        "s": 2.6726,
-        "sha": "d1fb476ae1361b67"
-      },
-      "immune_33k": {
-        "K": 41,
-        "ari": 0.437427,
-        "nmi": 0.696441,
-        "mf1": 0.600567,
-        "rf1": 0.728083,
-        "s": 3.2858,
-        "sha": "c4077e24a32e5135"
-      },
-      "heart_60k": {
-        "K": 58,
-        "ari": 0.238527,
-        "nmi": 0.600632,
-        "mf1": 0.313306,
-        "rf1": 0.301792,
-        "s": 6.5191,
-        "sha": "90875bdc020f5157"
-      },
-      "mnist_70k": {
-        "K": 10,
-        "ari": 0.918649,
-        "nmi": 0.905922,
-        "mf1": 0.96214,
-        "rf1": null,
-        "s": 5.1059,
-        "sha": "19ebaa4f4c638d22"
-      },
-      "fmnist_70k": {
-        "K": 11,
-        "ari": 0.445182,
-        "nmi": 0.659114,
-        "mf1": 0.610248,
-        "rf1": null,
-        "s": 6.2304,
-        "sha": "af6c65924cc164a7"
-      }
-    },
-    "rare_f1_rule": "Cell types under 1% of the cells and of at least 5 cells, as for the other methods. Only heart has smaller types (two, of 2 cells each); counting them gives 0.287494 for heart and 0.544265 for the mean."
-  },
-  "starbursts_v0210": {
-    "skew140_fp": 0,
-    "skew140_total": 140,
-    "skewed_50d_18_fp": 0
-  },
-  "v0210_l4_hard8gib": {
-    "base": {
-      "K": 1,
-      "all_zero": true,
-      "vmhwm_mb": 2874.79,
-      "vram_mb": 8747.0,
-      "wall_s": 47.8944
-    },
-    "head": {
-      "K": 1,
-      "all_zero": true,
-      "vmhwm_mb": 2875.68,
-      "vram_mb": 8747.0,
-      "wall_s": 50.478
-    }
-  },
-  "v0210_paired_1M_x_32": {
-    "1m_null": {
-      "base": {
-        "K": 1,
-        "cpu_8vcpu_wall_s": 10.2253,
-        "cpu_8vcpu_vmhwm_gb": 0.504,
-        "l4_gpu_wall_s": 4.747,
-        "l4_gpu_vmhwm_mb": 796.69,
-        "l4_gpu_peak_vram_mb": 597.0
-      },
-      "head": {
-        "K": 1,
-        "cpu_8vcpu_wall_s": 9.9061,
-        "cpu_8vcpu_vmhwm_gb": 0.505,
-        "l4_gpu_wall_s": 4.6005,
-        "l4_gpu_vmhwm_mb": 795.8,
-        "l4_gpu_peak_vram_mb": 597.0
-      }
-    },
-    "1m_rare20": {
-      "base": {
-        "K": 20,
-        "cpu_8vcpu_wall_s": 36.5073,
-        "cpu_8vcpu_vmhwm_gb": 0.824,
-        "l4_gpu_wall_s": 30.5249,
-        "l4_gpu_vmhwm_mb": 1353.93,
-        "l4_gpu_peak_vram_mb": 763.0
-      },
-      "head": {
-        "K": 20,
-        "cpu_8vcpu_wall_s": 36.4405,
-        "cpu_8vcpu_vmhwm_gb": 0.824,
-        "l4_gpu_wall_s": 31.3325,
-        "l4_gpu_vmhwm_mb": 1361.88,
-        "l4_gpu_peak_vram_mb": 763.0
-      }
-    }
-  },
-  "open17_v0230": {
-    "composite": 0.79294,
-    "mean_ari": 0.767662,
-    "mean_nmi": 0.807107,
-    "mean_macro_f1": 0.80405,
-    "mean_rare_f1": 0.599078,
-    "mean_k_error": 0.334942,
-    "cpu_8vcpu_total_wall_s": 34.7,
-    "cpu_8vcpu_median_wall_s": 0.2916,
-    "cpu_8vcpu_vmhwm_gb": 0.5283,
-    "l4_gpu_total_wall_s": 61.017,
-    "l4_gpu_median_wall_s": 0.6619,
-    "l4_gpu_vmhwm_mb": 901.3,
-    "sha_diffs_vs_v0210": 0,
-    "cuda_eq_cpu_17_of_17": true,
-    "rare_5sets": {
-      "macosko2015_retina": 0.312891,
-      "davie2018_drosophila_57k": 0.426705,
-      "zheng2017_pbmc68k": 0.414293,
-      "zheng_facs_rare_0p2pct": 0.876263,
-      "zheng_facs_rare_0p5pct": 0.965241
-    }
-  },
-  "readme9_v0230": {
-    "mean_ari": 0.530177,
-    "mean_nmi": 0.720119,
-    "mean_rare_f1": 0.546308,
-    "cpu_8core_wall_sum_s": 32.36,
-    "cpu_8core_wall_med_s": 3.5195,
-    "cpu_8core_vmhwm_gb": 0.6269,
-    "sha_diffs_vs_v0210": 0
-  },
-  "starbursts_v0230": {
-    "skew140_fp": 0,
-    "skew140_total": 140,
-    "skewed_50d_fp": 0,
-    "skewed_50d_total": 18
-  },
-  "v0230_l4_hard8gib": {
-    "source": " (pre-created /tmp/m40.bin in separate setup subprocess)",
-    "base_40m": {
-      "all_zero": true,
-      "host_mb": 3017.2,
-      "k": 1,
-      "peak_vram_mb": 8748,
-      "wall_s": 52.58
-    },
-    "head_40m": {
-      "all_zero": true,
-      "host_mb": 2794.8,
-      "k": 1,
-      "peak_vram_mb": 8748,
-      "wall_s": 50.85
-    }
-  },
-  "v0230_paired_1M_x_32": {
-    "cpu_base": {
-      "1m_null_k": 1,
-      "1m_null_s": 11.033,
-      "1m_null_sha": "8dbe5f139fd946d4",
-      "1m_rare20_k": 20,
-      "1m_rare20_s": 32.564,
-      "1m_rare20_sha": "f53aeda89c0b03de",
-      "vmhwm_gb": 0.7479
-    },
-    "cpu_head": {
-      "1m_null_k": 1,
-      "1m_null_s": 10.94,
-      "1m_null_sha": "8dbe5f139fd946d4",
-      "1m_rare20_k": 20,
-      "1m_rare20_s": 34.915,
-      "1m_rare20_sha": "f53aeda89c0b03de",
-      "vmhwm_gb": 0.7533
-    },
-    "l4_base": {
-      "1m_null": {
-        "k": 1,
-        "peak_vram_mib": 601,
-        "s": 4.398,
-        "sha": "8dbe5f139fd946d4"
-      },
-      "1m_rare20": {
-        "k": 20,
-        "peak_vram_mib": 733,
-        "s": 29.272,
-        "sha": "f53aeda89c0b03de"
-      }
-    },
-    "l4_head": {
-      "1m_null": {
-        "k": 1,
-        "peak_vram_mib": 601,
-        "s": 4.184,
-        "sha": "8dbe5f139fd946d4"
-      },
-      "1m_rare20": {
-        "k": 20,
-        "peak_vram_mib": 733,
-        "s": 28.561,
-        "sha": "f53aeda89c0b03de"
-      }
-    }
-  },
-  "open17_v0240": {
-    "composite": 0.793173,
-    "mean_ari": 0.768501,
-    "mean_nmi": 0.806985,
-    "mean_macro_f1": 0.804033,
-    "mean_rare_f1": 0.597918,
-    "mean_k_error": 0.331963,
-    "l4_gpu_total_wall_s": 57.9098,
-    "l4_gpu_median_wall_s": 0.7065,
-    "l4_gpu_vmhwm_mb": 834.12,
-    "sha_diffs_vs_v0210": 1,
-    "cuda_eq_cpu_17_of_17": true,
-    "rare_5sets": {
-      "macosko2015_retina": 0.312891,
-      "davie2018_drosophila_57k": 0.420901,
-      "zheng2017_pbmc68k": 0.414293,
-      "zheng_facs_rare_0p2pct": 0.876263,
-      "zheng_facs_rare_0p5pct": 0.965241
-    },
-    "cpu_4vcpu_total_wall_s": 45.814,
-    "cpu_4vcpu_vmhwm_mb": 555.4,
-    "l4_gpu_vram_mb": 360.0
-  },
-  "open17_v0234": {
-    "composite": 0.79294,
-    "mean_ari": 0.767662,
-    "mean_nmi": 0.807107,
-    "mean_macro_f1": 0.80405,
-    "mean_rare_f1": 0.599078,
-    "mean_k_error": 0.334942,
-    "cpu_8vcpu_total_wall_s": 34.7,
-    "cpu_8vcpu_median_wall_s": 0.2916,
-    "cpu_8vcpu_vmhwm_gb": 0.5283,
-    "l4_gpu_total_wall_s": 61.017,
-    "l4_gpu_median_wall_s": 0.6619,
-    "l4_gpu_vmhwm_mb": 901.3,
-    "sha_diffs_vs_v0210": 0,
-    "cuda_eq_cpu_17_of_17": true,
-    "rare_5sets": {
-      "macosko2015_retina": 0.312891,
-      "davie2018_drosophila_57k": 0.426705,
-      "zheng2017_pbmc68k": 0.414293,
-      "zheng_facs_rare_0p2pct": 0.876263,
-      "zheng_facs_rare_0p5pct": 0.965241
-    }
-  },
-  "open17_v0260": {
-    "composite": 0.793173,
-    "mean_ari": 0.768501,
-    "mean_nmi": 0.806985,
-    "mean_macro_f1": 0.804033,
-    "mean_rare_f1": 0.597918,
-    "mean_k_error": 0.331963,
-    "l4_gpu_total_wall_s": 61.626,
-    "l4_gpu_median_wall_s": 0.7065,
-    "l4_gpu_vmhwm_mb": 691.41,
-    "sha_diffs_vs_v0210": 1,
-    "cuda_eq_cpu_17_of_17": true,
-    "rare_5sets": {
-      "macosko2015_retina": 0.312891,
-      "davie2018_drosophila_57k": 0.420901,
-      "zheng2017_pbmc68k": 0.414293,
-      "zheng_facs_rare_0p2pct": 0.876263,
-      "zheng_facs_rare_0p5pct": 0.965241
-    },
-    "cpu_4vcpu_total_wall_s": 49.6519,
-    "cpu_4vcpu_vmhwm_mb": 440.82,
-    "l4_gpu_vram_mb": 360.0,
-    "version": "0.26.0",
-    "previous_version": "0.24.0",
-    "base_version": "0.24.0"
-  },
-  "v0260_l4_hard8gib": {
-    "40M_x_50_3cls": {
-      "n": 40000000,
-      "d": 50,
-      "k_pred": 3,
-      "wall_s": 129.85,
-      "host_rss_gib": 3.166,
-      "vram_gib": 8.18,
-      "counts": [
-        38000000,
-        1000000,
-        1000000
-      ],
-      "K": 3,
-      "vmhwm_gib": 3.166
-    }
+    "dev_fissure_cpu": "0.29.0",
+    "blind_holdout.fissure_cpu": "0.29.0",
+    "hierarchy_consistency": "0.29.0",
+    "megascale.atlas_1M_20cls_rare": "0.29.0",
+    "megascale.atlas_10M_20cls_rare": "0.29.0",
+    "megascale_gpu.null_1M_32d": "0.29.0",
+    "external_validation.trachea_gse103354": "0.29.0",
+    "note": "Run on 0.29.0: the nine real tables, the simulated tables of dev_fissure_cpu, the airway cells, the tables without groups, the 17 open single-cell sets, the six large atlases, and the 1M, 10M, 40M and 150M tables. The three simulated tables with groups were timed on a shared machine with 4 threads. Blocks that name another version in their key are of that version.",
+    "false_splits": "0.29.0"
   },
   "fig2_stability": {
-    "readme9_cpu_vmhwm_gb": 0.4411,
+    "readme9_cpu_vmhwm_gb": 0.4553,
     "placed_80_20": {
       "pbmc3k": {
         "new": 0.884,
-        "seconds": 0.0101
+        "seconds": 0.0172
       },
       "mnist_70k": {
         "new": 0.935905,
-        "seconds": 1.2875
+        "seconds": 1.8659
       },
       "hydra_22k": {
         "new": 0.6481,
-        "seconds": 0.3293
+        "seconds": 0.3261
       },
       "human_lung": {
         "new": 0.5561,
-        "seconds": 0.503
+        "seconds": 0.5101
       },
       "fmnist_70k": {
         "new": 0.4479,
-        "seconds": 0.9383
+        "seconds": 1.5278
       },
       "immune_33k": {
         "new": 0.4289,
-        "seconds": 0.7517
+        "seconds": 0.9577
       },
       "heart_60k": {
         "new": 0.231121,
-        "seconds": 1.8291
+        "seconds": 1.5742
+      },
+      "paul15": {
+        "new": 0.1948,
+        "seconds": 0.0138
+      },
+      "human_pancreas": {
+        "new": 0.4283,
+        "seconds": 0.2133
       }
     },
     "novel_ood_auroc": {
@@ -1605,207 +544,6 @@
       "open17.ood_5pair_auroc": 0.850042,
       "predict.ood_5pair_80_20_auroc": 0.780292,
       "predict.human_lung_ood_auroc": 0.7527
-    }
-  },
-  "open17_v0270": {
-    "composite": 0.793173,
-    "mean_ari": 0.768501,
-    "mean_nmi": 0.806985,
-    "mean_macro_f1": 0.804033,
-    "mean_rare_f1": 0.597918,
-    "mean_k_error": 0.331963,
-    "l4_gpu_total_wall_s": 61.0,
-    "l4_gpu_vmhwm_mb": 691.25,
-    "cuda_eq_cpu_17_of_17": true,
-    "rare_5sets": {
-      "macosko2015_retina": 0.312891,
-      "davie2018_drosophila_57k": 0.420901,
-      "zheng2017_pbmc68k": 0.414293,
-      "zheng_facs_rare_0p2pct": 0.876263,
-      "zheng_facs_rare_0p5pct": 0.965241
-    },
-    "cpu_4vcpu_total_wall_s": 65.903,
-    "cpu_4vcpu_vmhwm_mb": 437.6,
-    "l4_gpu_vram_mb": 358.0,
-    "version": "0.27.0",
-    "previous_version": "0.26.0",
-    "base_version": "0.26.0",
-    "label_diffs_vs_v0260": 0
-  },
-  "v0270_l4_hard8gib": {
-    "cg_limit_bytes": 8589934592,
-    "40M_x_50_3cls": {
-      "n": 40000000,
-      "d": 50,
-      "K": 3,
-      "wall_s": 128.56,
-      "vmhwm_gib": 3.1647,
-      "vram_gib": 8.18,
-      "counts": [
-        38000000,
-        1000000,
-        1000000
-      ]
-    },
-    "40M_x_50_null": {
-      "n": 40000000,
-      "d": 50,
-      "K": 1,
-      "wall_s": 49.84,
-      "vmhwm_gib": 3.0198,
-      "vram_gib": 8.54
-    },
-    "150M_x_50_40cls": {
-      "K": 40,
-      "exact_ari1": true,
-      "wall_s": 876.6,
-      "write_s": 187.11,
-      "vmhwm_gib": 6.259,
-      "vram_gib": 11.48
-    }
-  },
-  "v0270_1M_x_32_cpu_4vcpu": {
-    "1m_null_k": 1,
-    "1m_null_s": 22.905,
-    "1m_rare20_k": 20,
-    "1m_rare20_s": 78.559,
-    "vmhwm_gb": 0.7491
-  },
-  "large_atlases_v0270": {
-    "source": "Six public CELLxGENE atlases, every cell kept, normalized and reduced to 50 principal components; 4 vCPUs.",
-    "atlases": {
-      "Human S1 cortex": {
-        "cells": 153159,
-        "types": 18,
-        "v0.26.0": {
-          "k": 43,
-          "ari": 0.33766,
-          "nmi": 0.74523,
-          "macro_f1": 0.84892,
-          "rare_f1": 0.85596,
-          "seconds": 15.3,
-          "host_mib": 460.1
-        },
-        "v0.27.0": {
-          "k": 49,
-          "ari": 0.25927,
-          "nmi": 0.71831,
-          "macro_f1": 0.84096,
-          "rare_f1": 0.85596,
-          "seconds": 22.5,
-          "host_mib": 462.4
-        }
-      },
-      "Human skin": {
-        "cells": 195739,
-        "types": 20,
-        "v0.26.0": {
-          "k": 54,
-          "ari": 0.47845,
-          "nmi": 0.7209,
-          "macro_f1": 0.5576,
-          "rare_f1": 0.50247,
-          "seconds": 16.3,
-          "host_mib": 456.5
-        },
-        "v0.27.0": {
-          "k": 59,
-          "ari": 0.47447,
-          "nmi": 0.71886,
-          "macro_f1": 0.55317,
-          "rare_f1": 0.50247,
-          "seconds": 25.3,
-          "host_mib": 519.8
-        }
-      },
-      "Human airway": {
-        "cells": 236977,
-        "types": 40,
-        "v0.26.0": {
-          "k": 132,
-          "ari": 0.28879,
-          "nmi": 0.53018,
-          "macro_f1": 0.39363,
-          "rare_f1": 0.3446,
-          "seconds": 25.5,
-          "host_mib": 476.4
-        },
-        "v0.27.0": {
-          "k": 187,
-          "ari": 0.2834,
-          "nmi": 0.52601,
-          "macro_f1": 0.42246,
-          "rare_f1": 0.3892,
-          "seconds": 40.6,
-          "host_mib": 537.7
-        }
-      },
-      "Human bone marrow": {
-        "cells": 263159,
-        "types": 40,
-        "v0.26.0": {
-          "k": 77,
-          "ari": 0.2505,
-          "nmi": 0.56422,
-          "macro_f1": 0.41171,
-          "rare_f1": 0.41196,
-          "seconds": 17.0,
-          "host_mib": 472.9
-        },
-        "v0.27.0": {
-          "k": 93,
-          "ari": 0.25144,
-          "nmi": 0.56753,
-          "macro_f1": 0.41231,
-          "rare_f1": 0.41073,
-          "seconds": 27.9,
-          "host_mib": 570.9
-        }
-      },
-      "Mouse retina": {
-        "cells": 330930,
-        "types": 27,
-        "v0.26.0": {
-          "k": 101,
-          "ari": 0.54709,
-          "nmi": 0.79798,
-          "macro_f1": 0.66944,
-          "rare_f1": 0.60004,
-          "seconds": 25.4,
-          "host_mib": 497.4
-        },
-        "v0.27.0": {
-          "k": 115,
-          "ari": 0.54397,
-          "nmi": 0.79515,
-          "macro_f1": 0.66886,
-          "rare_f1": 0.59959,
-          "seconds": 42.6,
-          "host_mib": 620.2
-        }
-      },
-      "Human intestine": {
-        "cells": 428469,
-        "types": 85,
-        "v0.26.0": {
-          "k": 113,
-          "ari": 0.23967,
-          "nmi": 0.60584,
-          "macro_f1": 0.24855,
-          "rare_f1": 0.1922,
-          "seconds": 25.7,
-          "host_mib": 626.5
-        },
-        "v0.27.0": {
-          "k": 170,
-          "ari": 0.23681,
-          "nmi": 0.60582,
-          "macro_f1": 0.26844,
-          "rare_f1": 0.21908,
-          "seconds": 55.5,
-          "host_mib": 625.4
-        }
-      }
     }
   },
   "open17_v0280": {
@@ -1832,45 +570,6 @@
     "previous_version": "0.27.0",
     "base_version": "0.27.0",
     "label_diffs_vs_v0270": 1
-  },
-  "v0280_l4_hard8gib": {
-    "cg_limit_bytes": 8589934592,
-    "40M_x_50_3cls": {
-      "n": 40000000,
-      "d": 50,
-      "K": 3,
-      "wall_s": 132.83,
-      "vmhwm_gib": 3.165,
-      "vram_gib": 8.18,
-      "counts": [
-        38000000,
-        1000000,
-        1000000
-      ]
-    },
-    "40M_x_50_null": {
-      "n": 40000000,
-      "d": 50,
-      "K": 1,
-      "wall_s": 46.53,
-      "vmhwm_gib": 3.0204,
-      "vram_gib": 8.54
-    },
-    "150M_x_50_40cls": {
-      "K": 40,
-      "exact_ari1": true,
-      "wall_s": 883.56,
-      "write_s": 175.05,
-      "vmhwm_gib": 6.239,
-      "vram_gib": 11.48
-    }
-  },
-  "v0280_1M_x_32_cpu_4vcpu": {
-    "1m_null_k": 1,
-    "1m_null_s": 22.3,
-    "1m_rare20_k": 20,
-    "1m_rare20_s": 86.521,
-    "vmhwm_gb": 0.7749
   },
   "large_atlases_v0280": {
     "source": "Six public CELLxGENE atlases, every cell kept, normalized and reduced to 50 principal components; 8 vCPUs, median of 4 alternating runs per version.",
@@ -2006,6 +705,409 @@
           "seconds": 41.0,
           "host_mib": 642.48
         }
+      }
+    }
+  },
+  "open17_v0290": {
+    "composite": 0.793173,
+    "mean_ari": 0.768501,
+    "mean_nmi": 0.806985,
+    "mean_macro_f1": 0.804033,
+    "mean_rare_f1": 0.597918,
+    "mean_k_error": 0.331963,
+    "l4_gpu_total_wall_s": 55.787,
+    "l4_gpu_vmhwm_mb": 733.71,
+    "cuda_eq_cpu_17_of_17": true,
+    "rare_5sets": {
+      "macosko2015_retina": 0.312891,
+      "davie2018_drosophila_57k": 0.420901,
+      "zheng2017_pbmc68k": 0.414293,
+      "zheng_facs_rare_0p2pct": 0.876263,
+      "zheng_facs_rare_0p5pct": 0.965241
+    },
+    "cpu_4vcpu_total_wall_s": 47.9575,
+    "cpu_4vcpu_vmhwm_mb": 478.14,
+    "l4_gpu_vram_mb": 357.0,
+    "version": "0.29.0",
+    "previous_version": "0.28.0",
+    "base_version": "0.28.0",
+    "label_diffs_vs_v0280": 1
+  },
+  "v0290_l4_hard8gib": {
+    "cg_limit_bytes": 8589934592,
+    "40M_x_50_3cls": {
+      "n": 40000000,
+      "d": 50,
+      "K": 3,
+      "wall_s": 122.78,
+      "vmhwm_gib": 3.1848,
+      "vram_gib": 8.18,
+      "counts": [
+        38000000,
+        1000000,
+        1000000
+      ]
+    },
+    "40M_x_50_null": {
+      "n": 40000000,
+      "d": 50,
+      "K": 1,
+      "wall_s": 48.0,
+      "vmhwm_gib": 3.041,
+      "vram_gib": 8.54
+    },
+    "150M_x_50_40cls": {
+      "K": 40,
+      "exact_ari1": true,
+      "wall_s": 767.7,
+      "write_s": 137.15,
+      "vmhwm_gib": 6.278,
+      "vram_gib": 11.48
+    }
+  },
+  "v0290_1M_x_32_cpu_4vcpu": {
+    "1m_null_k": 1,
+    "1m_null_s": 24.283,
+    "1m_rare20_k": 20,
+    "1m_rare20_s": 81.256,
+    "vmhwm_gb": 0.7621
+  },
+  "large_atlases_v0290": {
+    "source": "Six public CELLxGENE atlases, every cell kept, normalized and reduced to 50 principal components; 8 vCPUs, median of 4 alternating runs per version.",
+    "atlases": {
+      "Human S1 cortex": {
+        "cells": 153159,
+        "types": 18,
+        "v0.28.0": {
+          "k": 49,
+          "ari": 0.25927,
+          "nmi": 0.71831,
+          "macro_f1": 0.84096,
+          "rare_f1": 0.85596,
+          "seconds": 20.7,
+          "host_mib": 464.1
+        },
+        "v0.29.0": {
+          "k": 49,
+          "ari": 0.25927,
+          "nmi": 0.71831,
+          "macro_f1": 0.84096,
+          "rare_f1": 0.85596,
+          "seconds": 16.1,
+          "host_mib": 466.49
+        }
+      },
+      "Human skin": {
+        "cells": 195739,
+        "types": 20,
+        "v0.28.0": {
+          "k": 60,
+          "ari": 0.47443,
+          "nmi": 0.71876,
+          "macro_f1": 0.55317,
+          "rare_f1": 0.50247,
+          "seconds": 18.7,
+          "host_mib": 590.16
+        },
+        "v0.29.0": {
+          "k": 59,
+          "ari": 0.47447,
+          "nmi": 0.71886,
+          "macro_f1": 0.55317,
+          "rare_f1": 0.50247,
+          "seconds": 16.5,
+          "host_mib": 571.5
+        }
+      },
+      "Human airway": {
+        "cells": 236977,
+        "types": 40,
+        "v0.28.0": {
+          "k": 189,
+          "ari": 0.28292,
+          "nmi": 0.52582,
+          "macro_f1": 0.422,
+          "rare_f1": 0.38854,
+          "seconds": 38.4,
+          "host_mib": 575.22
+        },
+        "v0.29.0": {
+          "k": 187,
+          "ari": 0.2834,
+          "nmi": 0.52601,
+          "macro_f1": 0.42246,
+          "rare_f1": 0.3892,
+          "seconds": 32.4,
+          "host_mib": 598.65
+        }
+      },
+      "Human bone marrow": {
+        "cells": 263159,
+        "types": 40,
+        "v0.28.0": {
+          "k": 93,
+          "ari": 0.25144,
+          "nmi": 0.56753,
+          "macro_f1": 0.41231,
+          "rare_f1": 0.41073,
+          "seconds": 26.3,
+          "host_mib": 549.98
+        },
+        "v0.29.0": {
+          "k": 93,
+          "ari": 0.25144,
+          "nmi": 0.56753,
+          "macro_f1": 0.41231,
+          "rare_f1": 0.41073,
+          "seconds": 22.7,
+          "host_mib": 594.88
+        }
+      },
+      "Mouse retina": {
+        "cells": 330930,
+        "types": 27,
+        "v0.28.0": {
+          "k": 115,
+          "ari": 0.54397,
+          "nmi": 0.79515,
+          "macro_f1": 0.66886,
+          "rare_f1": 0.59959,
+          "seconds": 40.0,
+          "host_mib": 662.1
+        },
+        "v0.29.0": {
+          "k": 115,
+          "ari": 0.54397,
+          "nmi": 0.79515,
+          "macro_f1": 0.66886,
+          "rare_f1": 0.59959,
+          "seconds": 33.4,
+          "host_mib": 689.78
+        }
+      },
+      "Human intestine": {
+        "cells": 428469,
+        "types": 85,
+        "v0.28.0": {
+          "k": 170,
+          "ari": 0.23681,
+          "nmi": 0.60582,
+          "macro_f1": 0.26844,
+          "rare_f1": 0.21908,
+          "seconds": 39.8,
+          "host_mib": 645.86
+        },
+        "v0.29.0": {
+          "k": 170,
+          "ari": 0.23681,
+          "nmi": 0.60582,
+          "macro_f1": 0.26844,
+          "rare_f1": 0.21908,
+          "seconds": 34.3,
+          "host_mib": 666.56
+        }
+      }
+    },
+    "predict_seconds": {
+      "Human S1 cortex": {
+        "new_cells": 30631,
+        "v0.28.0": 1.56,
+        "v0.29.0": 1.53
+      },
+      "Human skin": {
+        "new_cells": 39147,
+        "v0.28.0": 11.08,
+        "v0.29.0": 4.1
+      },
+      "Human airway": {
+        "new_cells": 47395,
+        "v0.28.0": 24.95,
+        "v0.29.0": 9.84
+      },
+      "Human bone marrow": {
+        "new_cells": 52631,
+        "v0.28.0": 18.96,
+        "v0.29.0": 8.47
+      },
+      "Mouse retina": {
+        "new_cells": 66186,
+        "v0.28.0": 27.09,
+        "v0.29.0": 12.06
+      },
+      "Human intestine": {
+        "new_cells": 85693,
+        "v0.28.0": 43.52,
+        "v0.29.0": 15.36
+      }
+    },
+    "predict_proba_seconds": {
+      "Human S1 cortex": {
+        "new_cells": 30631,
+        "v0.28.0": 6.67,
+        "v0.29.0": 4.48
+      },
+      "Human skin": {
+        "new_cells": 39147,
+        "v0.28.0": 11.81,
+        "v0.29.0": 7.46
+      },
+      "Human airway": {
+        "new_cells": 47395,
+        "v0.28.0": 25.99,
+        "v0.29.0": 21.28
+      },
+      "Human bone marrow": {
+        "new_cells": 52631,
+        "v0.28.0": 19.81,
+        "v0.29.0": 11.64
+      },
+      "Mouse retina": {
+        "new_cells": 66186,
+        "v0.28.0": 28.11,
+        "v0.29.0": 15.04
+      },
+      "Human intestine": {
+        "new_cells": 85693,
+        "v0.28.0": 44.7,
+        "v0.29.0": 28.18
+      }
+    }
+  },
+  "false_splits": {
+    "source": "benchmarks/false_splits.py, the same tables for each version, CPU",
+    "versions": [
+      "0.16.0",
+      "0.28.0",
+      "0.29.0"
+    ],
+    "sets": {
+      "monocytes log": {
+        "runs": 30,
+        "split": [
+          0,
+          0,
+          0
+        ]
+      },
+      "other blood": {
+        "runs": 240,
+        "split": [
+          0,
+          0,
+          0
+        ]
+      },
+      "categorical columns": {
+        "runs": 144,
+        "split": [
+          13,
+          0,
+          0
+        ]
+      },
+      "categorical columns, second set": {
+        "runs": 144,
+        "split": [
+          6,
+          0,
+          0
+        ]
+      },
+      "one categorical column": {
+        "runs": 72,
+        "split": [
+          0,
+          0,
+          0
+        ]
+      },
+      "fixed number of ones": {
+        "runs": 432,
+        "split": [
+          2,
+          0,
+          0
+        ]
+      },
+      "shuffled zeisel2015_cortex": {
+        "runs": 15,
+        "split": [
+          7,
+          10,
+          10
+        ]
+      },
+      "monocytes log scaled": {
+        "runs": 30,
+        "split": [
+          0,
+          1,
+          1
+        ]
+      },
+      "skewed": {
+        "runs": 27,
+        "split": [
+          2,
+          0,
+          0
+        ]
+      },
+      "monocytes raw": {
+        "runs": 30,
+        "split": [
+          0,
+          0,
+          0
+        ]
+      },
+      "shuffled zheng2017_pbmc68k": {
+        "runs": 15,
+        "split": [
+          0,
+          0,
+          0
+        ]
+      },
+      "monocytes on/off": {
+        "runs": 30,
+        "split": [
+          0,
+          0,
+          0
+        ]
+      },
+      "shuffled in place": {
+        "runs": 15,
+        "split": [
+          0,
+          13,
+          2
+        ]
+      },
+      "pearson blood": {
+        "runs": 60,
+        "split": [
+          23,
+          16,
+          16
+        ]
+      },
+      "pearson 10k, genes in 3 cells": {
+        "runs": 60,
+        "split": [
+          37,
+          35,
+          34
+        ]
+      },
+      "pearson 10k, genes in 50 cells": {
+        "runs": 60,
+        "split": [
+          0,
+          0,
+          0
+        ]
       }
     }
   }

@@ -70,7 +70,7 @@ def write_synthetic_pbx(
     gene_ids: list[str] | None = None,
     meta: dict | None = None,
     cell_types: list[str] | None = None,
-    include_held_back: bool = False,
+    include_trajectory: bool = False,
     extra_cell_columns: dict[str, tuple[str, np.ndarray]] | None = None,
 ) -> Path:
     """Write a spec-compliant PBX1 v1 file with CRC-32 checksums and deflate-raw shards."""
@@ -114,7 +114,7 @@ def write_synthetic_pbx(
         cat_idx = {c: i for i, c in enumerate(cats)}
         codes = np.array([cat_idx[c] for c in cell_types], dtype=np.uint8)
         add_block("cell/cell_type", [("cell_type", "u8", [n_cells], codes.tobytes(), None)], extra={"categories": cats})
-    if include_held_back:
+    if include_trajectory:
         pt = np.linspace(0.0, 1.0, n_cells, dtype="<f4")
         add_block("cell/pseudotime", [("pseudotime", "f32", [n_cells], _shuffle(pt), "shuffle")], extra={"source": "rheon_v1"})
     if extra_cell_columns:
@@ -164,7 +164,7 @@ def write_synthetic_pbx(
     directory = {
         "format": "pbx",
         "version": VERSION,
-        "meta": dict({"accession": "SYNTH_TEST", "species": "homo_sapiens", "modality": "rna", "flow": {"held_back": True}}, **(meta or {})),
+        "meta": dict({"accession": "SYNTH_TEST", "species": "homo_sapiens", "modality": "rna", "flow": {"any": True}}, **(meta or {})),
         "blocks": blocks_meta,
         "counts": {
             "dictionary": base64.b64encode(lut.tobytes()).decode("ascii"),
@@ -213,14 +213,14 @@ def _make_clustered_data(seed: int = 42, n_per: int = 60, n_genes: int = 24, d_l
 
 def test_pbx_latent_and_counts_fit_predict_parity(tmp_path):
     C, X_lat, y, ctypes = _make_clustered_data(seed=7)
-    p_lat = write_synthetic_pbx(tmp_path / "with_latent.pbx", C, latent=X_lat, cell_types=ctypes, include_held_back=True)
+    p_lat = write_synthetic_pbx(tmp_path / "with_latent.pbx", C, latent=X_lat, cell_types=ctypes, include_trajectory=True)
     p_cnt = write_synthetic_pbx(tmp_path / "counts_only.pbx", C, latent=None, cell_types=ctypes)
 
     assert is_pbx_source(p_lat)
     assert is_pbx_source(str(p_cnt))
     assert not is_pbx_source(X_lat)
 
-    # Verify held-back rheon block & meta.flow stripped, cell/* metadata & gene fallback exact!
+    # Trajectory blocks and meta.flow are left out, cell/* metadata & gene fallback exact!
     d = read_pbx(p_lat)
     assert "flow" not in d["uns"]["pbx"]
     assert "pseudotime" not in d["obs"]
@@ -483,9 +483,9 @@ def test_pbx_td349_guards_svg_categories_nan_eof_and_alignment(tmp_path):
     assert list(d_out["var"]["svg_category"][:3]) == ["none", "spatial", "periodic"]
 
 
-def test_pbx_frozen_contract_held_back_blocks_and_fractional_counts(tmp_path):
-    """Frozen PBX1 contract: all 7 legacy held-back blocks are stripped by name, and fractional float32 counts survive bit-identically."""
-    from fissure._pbx import HELD_BACK_BLOCKS
+def test_pbx_frozen_contract_trajectory_blocks_and_fractional_counts(tmp_path):
+    """Frozen PBX1 contract: all 7 trajectory blocks are left out by name, and fractional float32 counts survive bit-identically."""
+    from fissure._pbx import TRAJECTORY_BLOCKS
 
     rng = np.random.default_rng(77)
     n_c, n_g = 24, 12
@@ -500,7 +500,7 @@ def test_pbx_frozen_contract_held_back_blocks_and_fractional_counts(tmp_path):
         d_hb = dict(r0.directory)
         payload = bytearray(raw_ok[r0.data_offset :])
         extra_blocks = []
-        for hb_name in sorted(HELD_BACK_BLOCKS):
+        for hb_name in sorted(TRAJECTORY_BLOCKS):
             while len(payload) % 8:
                 payload.append(0)
             off = len(payload)
@@ -525,13 +525,13 @@ def test_pbx_frozen_contract_held_back_blocks_and_fractional_counts(tmp_path):
             HEADER_LENGTH, len(dir_packed), len(dir_raw), zlib.crc32(dir_packed) & 0xFFFFFFFF,
             data_offset, file_length, min(file_length, data_offset + 1024),
         )
-        hb_p = tmp_path / "held_back_7.pbx"
+        hb_p = tmp_path / "trajectory_7.pbx"
         hb_p.write_bytes(hdr_wo_crc + struct.pack("<I", zlib.crc32(hdr_wo_crc) & 0xFFFFFFFF) + dir_packed + (b"\x00" * pad) + bytes(payload))
 
     out = read_pbx(hb_p)
-    for hb_name in HELD_BACK_BLOCKS:
+    for hb_name in TRAJECTORY_BLOCKS:
         col = hb_name.split("/", 1)[-1]
-        assert col not in out["obs"], f"Held-back block {hb_name} leaked into obs!"
+        assert col not in out["obs"], f"Trajectory block {hb_name} leaked into obs!"
     assert "flow" not in out["uns"]["pbx"]
     # Fractional float32 values preserved bit-for-bit without floor/int cast!
     assert out["X"].dtype == np.float32
@@ -539,7 +539,7 @@ def test_pbx_frozen_contract_held_back_blocks_and_fractional_counts(tmp_path):
 
 
 def test_pbx_r2_hostile_overflow_negative_wrap_and_meta_tools_rheon(tmp_path):
-    """Regression tests for hostile shape overflow, uint32>=2**31 index wrap, unprefixed held-back blocks, and meta.tools.rheon."""
+    """Regression tests for hostile shape overflow, uint32>=2**31 index wrap, unprefixed trajectory blocks, and meta.tools."""
     from fissure._pbx import _decode_array
 
     # 1. Arbitrary-precision math.prod catches 64-bit integer wrap in shape=[1<<35, 1<<35] -> PbxError (never ValueError!)
@@ -554,7 +554,7 @@ def test_pbx_r2_hostile_overflow_negative_wrap_and_meta_tools_rheon(tmp_path):
     with pytest.raises(PbxError, match="Non-monotonic"):
         PbxReader._validate_shard_table({"start": [0, 5, 3, 10], "offset": [0, 0, 0], "size": [0, 0, 0], "raw": [0, 0, 0], "values": [0, 0, 0], "crc": [0, 0, 0]}, 10, "cell")
 
-    # 3. Unprefixed held-back block names ("flow", "pseudotime") & meta["tools"]["rheon"] stripped cleanly!
+    # 3. Trajectory blocks without a prefix are left out, too.
     C, X_lat, _, _ = _make_clustered_data(seed=91, n_per=10)
     bp = write_synthetic_pbx(tmp_path / "base_r2.pbx", C, latent=X_lat)
     raw = bytearray(bp.read_bytes())
@@ -684,7 +684,7 @@ def test_pbx_r2_hostile_width4_uint32_wrap_file_and_dict_cat_bounds(tmp_path):
         PbxReader._checked_categories(np.array([0, 5], dtype=np.uint8), ["A", "B"], "cell/cell_type")
 
 
-def test_pbx_v0234_refuse_unaligned_cross_file_latent_and_allow_same_or_shared(tmp_path):
+def test_pbx_v0234_refuse_unaligned_cross_file_latent_and_allow_same_or_shared(tmp_path, capsys):
     """Cross-file per-file latent transfer must raise ValueError; same file, pickled model, or matching shared_basis_id succeeds."""
     import pickle
 
@@ -713,8 +713,8 @@ def test_pbx_v0234_refuse_unaligned_cross_file_latent_and_allow_same_or_shared(t
         m2.predict(pb)
 
     from fissure.__main__ import main as cli_main
-    with pytest.raises(ValueError, match="unaligned coordinate system"):
-        cli_main([str(pb), "--predict-ref", str(pa), "-o", str(tmp_path / "out.tsv")])
+    assert cli_main([str(pb), "--predict-ref", str(pa), "-o", str(tmp_path / "out.tsv")]) == 2
+    assert "unaligned coordinate system" in capsys.readouterr().err
 
     ps1 = tmp_path / "shared_1.pbx"
     ps2 = tmp_path / "shared_2.pbx"

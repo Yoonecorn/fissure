@@ -159,7 +159,7 @@ def run_real_h5ad_dir(h5ad_dir: Path, device: str = "auto", label_col: str | Non
     out = {}
     for fp in files:
         adata = ad.read_h5ad(fp)
-        rep = next((k for k in ("X_ventris", "X_scVI", "X_pca_harmony", "X_pca") if k in adata.obsm), None)
+        rep = next((k for k in ("X_scVI", "X_pca_harmony", "X_pca") if k in adata.obsm), None)
         X = np.asarray(adata.obsm[rep] if rep is not None else (adata.X.toarray() if hasattr(adata.X, "toarray") else adata.X), dtype=np.float32)
         y = None
         cand_cols = ([label_col] if label_col else []) + ["cell_type", "celltype", "label", "labels", "louvain", "leiden"]

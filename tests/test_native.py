@@ -1913,3 +1913,36 @@ def test_v0260_pearson_subexp_u1d_lognormal_and_parity():
     mn = Fissure("cpu", n_threads=2).fit(X_sm)
     mp = PyFissure("cpu", n_threads=2).fit(X_sm)
     assert mn.n_clusters_ == 1 and mp.n_clusters_ == 1
+
+
+@pytest.mark.parametrize("far", ["one row", "two rows", "two rows equally far", "three rows close together"])
+def test_the_shape_of_one_or_two_rows_does_not_speak_against_a_tail(far):
+    """Rows cut off the end of a long tail belong to it. Three rows close together do not look like a tail."""
+    from fissure._native import _native as N
+    from fissure._stats import _unimodal_sweep_py
+
+    X = np.random.default_rng(1).lognormal(0.0, 1.5, (4000, 12))
+    end = X.max()
+    place = {"one row": [(1.2, 0)], "two rows": [(1.2, 0), (1.9, 0)], "two rows equally far": [(1.2, 0), (0, 1.2)],
+             "three rows close together": [(1.2, 0), (1.21, 0), (1.19, 0)]}[far]
+    X = np.vstack([X, np.hstack([np.array(place) * end, np.ones((len(place), 10))])])
+    label, owner, margin = (np.arange(len(X)) >= 4000).astype(np.int32), np.arange(len(X), dtype=np.uint32), np.empty(1)
+    N.call("fissure_unimodal_pairs", N.Source(X).ref, None, 0, owner, 4, label, 2, np.zeros(1, np.int32), np.ones(1, np.int32), 1, margin)
+
+    class Rows:
+        shape = X.shape
+
+        def __len__(self):
+            return len(X)
+
+        def _normalized(self, part):
+            return X[part]
+
+    found = _unimodal_sweep_py(Rows(), owner, label, [np.flatnonzero(label == b) for b in (0, 1)], [(0, 1)])
+    assert (margin[0] >= 0.0) == bool(found) == (not far.startswith("three"))
+
+
+@pytest.mark.parametrize("seed", [5090, 5097])
+def test_two_far_rows_of_a_long_tail_are_no_cluster(seed):
+    X = np.exp(np.random.default_rng(seed).normal(0.0, 1.5, (40000, 50))).astype(np.float32)
+    assert Fissure("cpu").fit(X).n_clusters_ == 1

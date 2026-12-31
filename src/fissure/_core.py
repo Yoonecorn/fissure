@@ -31,10 +31,15 @@ from pathlib import Path
 from ._graph_embed import fit_graph_with_fissure
 from ._io import load_model, save_model
 from ._pbx import is_pbx_source, load_pbx_matrix, load_pbx_matrix_with_ref, rows_of
-from ._parts import Part, assemble, doubled, elsewhere, keep_all, level, moved, name, names, places, within
+from ._parts import Part, assemble, doubled, elsewhere, keep_all, level, moved, name, names, places, tell_few_rows, within
 from ._propose import contract, propose, refine
 from ._stats import _Blocks, _SeenPy, coarsen
 from ._support import Rows, _QR_TILE, _read, quadrature, tiles
+
+# Votes are given in single precision.
+_CLOSE = 8.0 * float(np.finfo(np.float32).eps)
+# A smaller share of a row's vote is lost when it is rounded next to the others.
+_FAINT = 0.5 * float(np.finfo(np.float32).eps)
 
 
 def _contact_order(w, z):
@@ -149,6 +154,8 @@ def _canonical_order(z, sites, count):
 
 
 def _validate_n_clusters(n_clusters: int) -> int:
+    if isinstance(n_clusters, (bool, np.bool_)):
+        raise ValueError(f"n_clusters must be a positive integer, got {n_clusters!r}.")
     requested = operator.index(n_clusters)
     if requested < 1:
         raise ValueError("n_clusters must be >= 1.")
@@ -1408,6 +1415,8 @@ class Fissure:
         """Fit on a finite, non-empty observations-by-features matrix."""
         self._fit_impl(X, _allow_parallel=True)
         self._graph_only = False
+        if not getattr(self, "_from_graph", False):
+            tell_few_rows(self)
         return self
 
     def _fit_impl(self, X: np.ndarray, *, _allow_parallel: bool = True, _others=()) -> "Fissure":
@@ -2388,7 +2397,32 @@ class Fissure:
         novelty = (probs * nu_mat).sum(axis=1)
         return probs.astype(np.float32), novelty
 
-    def _vote_raw(self, raw, *, labels_ref=None, n_classes=None, fine_map=None, fine_n_classes=None, need_novelty=True, state=None):
+    def _leading(self, raw, share):
+        """Votes from which the largest of each row can be read, given the shares of the groups.
+
+        No cluster gets more than its whole group, and one of k clusters gets at
+        least a k-th of it. Only groups that can hold the largest vote are asked.
+        """
+        probs, best = np.zeros((len(raw), self.n_clusters_), dtype=np.float64), np.zeros(len(raw))
+        for ci, child in enumerate(self._children):
+            best = np.maximum(best, share[:, ci] / child.n_clusters_)
+            if child.n_clusters_ == 1:
+                probs[:, self._cc_leaf_maps[ci][0]] = share[:, ci]
+        first = share.argmax(axis=1)
+        for likely in (True, False):  # a large vote early on spares the others
+            for ci, child in enumerate(self._children):
+                if child.n_clusters_ == 1:
+                    continue
+                own, dest = share[:, ci], self._cc_leaf_maps[ci]
+                asked = np.flatnonzero(((first == ci) == likely) & (own > 0.0) & (own >= best * (1.0 - _CLOSE)))
+                if len(asked):
+                    vote = own[asked, None] * child._vote_raw(raw[asked], need_novelty=False)[0]
+                    probs[asked[:, None], dest[None, :]] = vote
+                    best[asked] = np.maximum(best[asked], vote.max(axis=1))
+        total = share.sum(axis=1, keepdims=True, dtype=np.float64)
+        return (probs / np.where(total > 0.0, total, 1.0)).astype(np.float32)
+
+    def _vote_raw(self, raw, *, labels_ref=None, n_classes=None, fine_map=None, fine_n_classes=None, need_proba=True, need_novelty=True, state=None):
         """Evaluate unified within-cluster votes on a raw float64 tile, composing disconnected components."""
         if self._children is None:
             return self._vote(self._transform(raw), labels_ref=labels_ref, n_classes=n_classes, need_novelty=need_novelty, state=state)
@@ -2399,6 +2433,9 @@ class Fissure:
             need_novelty=False,
         )
         use_fine = fine_map is not None
+        if not (use_fine or need_proba or need_novelty):
+            return self._leading(raw, p_comp), None
+        p_comp = np.where(p_comp < _FAINT, 0.0, p_comp)
         width_out = fine_n_classes if use_fine else self.n_clusters_
         probs = np.zeros((len(raw), width_out), dtype=np.float64)
         novelty = np.zeros(len(raw), dtype=np.float64) if need_novelty else None
@@ -2470,6 +2507,7 @@ class Fissure:
                 n_classes=width_out,
                 fine_map=fine_map,
                 fine_n_classes=fine_n_classes,
+                need_proba=probabilities or need_novelty,
                 need_novelty=need_novelty,
                 state=state,
             )

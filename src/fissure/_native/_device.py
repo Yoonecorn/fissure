@@ -9,8 +9,10 @@ def resolve_device(device: str = "auto") -> str:
     """``"cuda"`` or ``"cpu"``. ``"auto"`` takes a CUDA device if the machine has a driver for one."""
     if device == "cpu":
         return "cpu"
+    if device == "gpu":
+        device = "cuda"
     if device not in ("auto", "cuda"):
-        raise ValueError(f"Unsupported device {device!r}; use 'auto', 'cpu' or 'cuda'.")
+        raise ValueError(f"Unsupported device {device!r}; use 'auto', 'cpu', 'cuda' or 'gpu'.")
     if device == "cuda" and not _native.gpu():
         raise RuntimeError("CUDA device requested, but no CUDA device is available.")
     return "cuda" if device == "cuda" or _native.driver() else "cpu"

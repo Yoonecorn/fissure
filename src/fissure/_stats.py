@@ -404,6 +404,7 @@ class _Frame:
         kept = variance / (variance + directional * self.power)
         own, other = self.home[list(left.members)], self.home[list(right.members)]
         increment = second = 0.0
+        added = np.zeros(len(kept))
         if own[0] == other[0]:
             # Pieces of one group: orthogonal to all motions between groups.
             along_axes = self.axes @ delta
@@ -424,9 +425,17 @@ class _Frame:
             energy = (len(contrast) - 1) * (weights @ ratio) / denominator
             increment = (weights @ (kept * loss)) / denominator
             second = (weights @ (kept**2 * loss)) / denominator
+            added = projection * np.sqrt(kept * loss / denominator)
         untouched = d - len(kept)
         dimension = untouched + kept.sum() + increment
         fisher = 0.5 * (untouched + kept @ kept + 2.0 * second + increment**2)
+        if not untouched:
+            # What the motions between groups have in every direction alike is no surface that groups lie on.
+            explained, turn = np.linalg.eigh(np.diag(kept) + np.outer(added, added))
+            if explained[-1] < 1.0:
+                explained = 1.0 / (1.0 / explained - 1.0 / explained[-1] + 1.0)
+                energy = mass * float(explained @ (turn.T @ (self.axes @ delta)) ** 2) / variance
+                dimension, fisher = explained.sum(), 0.5 * explained @ explained
         # The displacement first makes up for the variance missing along its line.
         lack = max(0.0, 1.0 - (sum(along) + iso) / ((a + b) * variance))
         excess = max(0.0, (energy - (a + b) * lack) / dimension - 1.0)
@@ -1217,12 +1226,12 @@ def _unimodal_sweep_py(x, owner, z, group, forest):
             m_s = row_blk == b_spk
             nh, ns = int(np.sum(m_h)), int(np.sum(m_s))
             is_tail = False
-            if nh >= 2 and ns >= 3:
+            if nh >= 2 and ns >= 1:
                 dt_h = (x_norm[m_h] - mu[b_hub]) @ u_out
                 dt_s = (x_norm[m_s] - mu[b_spk]) @ u_out
                 sh2 = float(np.dot(dt_h, dt_h))
                 ss2 = float(np.dot(dt_s, dt_s))
-                if sh2 > 0.0 and ss2 > 0.0:
+                if sh2 > 0.0 and (ns < 3 or ss2 > 0.0):
                     va = sh2 / nh
                     vb = ss2 / ns
                     sh3 = float(np.sum(dt_h ** 3))
@@ -1232,9 +1241,10 @@ def _unimodal_sweep_py(x, owner, z, group, forest):
                     kh4 = sh4 / nh
                     n_out_hub = max(0, int(n - cnt[bi] - cnt[bj]))
                     multi_spoke = deg_uni[b_hub] >= 2
-                    spoke_skew_ok = (ss3 > 0.0) and (vb > va)
+                    # The shape of one or two rows says nothing: they have no skewness, and their spread is one number.
+                    outward = ns < 3 or (ss3 > 0.0 and vb > va)
                     subexp_tail = False
-                    if (nh > n_out_hub) and (ss3 > 0.0) and (vb > va) and (sh3 > 0.0):
+                    if (nh > n_out_hub) and outward and (sh3 > 0.0):
                         sh3_r = (sh3 / nh) / (va ** 1.5)
                         kh4_r = kh4 / (va * va)
                         if sh3_r > 2.0 and kh4_r > 9.0:
@@ -1249,7 +1259,7 @@ def _unimodal_sweep_py(x, owner, z, group, forest):
                                 js3_r = (j3 / ntot) / (jv ** 1.5)
                                 jk4_r = (j4 / ntot) / (jv * jv)
                                 subexp_tail = (jk4_r - js3_r * js3_r) > (kh4_r - sh3_r * sh3_r)
-                    is_tail = (spoke_skew_ok and multi_spoke) or subexp_tail
+                    is_tail = (ns >= 3 and outward and multi_spoke) or subexp_tail
                     leptokurtic_majority_hub = subexp_tail
             if not is_tail:
                 i_core = False

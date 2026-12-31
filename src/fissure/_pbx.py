@@ -42,12 +42,13 @@ DTYPES = {
     "f32": "<f4", "f64": "<f8", "u8": "|u1", "i8": "|i1",
     "u16": "<u2", "u32": "<u4", "i32": "<i4",
 }
-_HELD_BACK_PREFIXES = ("rheon_", "X_rheon_")
-_HELD_BACK_COLS = frozenset({
+# What another tool inferred about trajectories plays no part in clustering and is left out.
+_TRAJECTORY_PREFIXES = ("rheon_", "X_rheon_")
+_TRAJECTORY_COLS = frozenset({
     "pseudotime", "flow", "branch", "fates",
     "fate_entropy", "cyclic_phase", "growth_rate",
 })
-HELD_BACK_BLOCKS = frozenset({*(f"cell/{c}" for c in _HELD_BACK_COLS), *_HELD_BACK_COLS})
+TRAJECTORY_BLOCKS = frozenset({*(f"cell/{c}" for c in _TRAJECTORY_COLS), *_TRAJECTORY_COLS})
 
 
 class PbxError(ValueError):
@@ -297,7 +298,7 @@ class PbxReader:
             self.blocks: dict[str, dict[str, Any]] = {
                 b["name"]: b
                 for b in self.directory.get("blocks", [])
-                if b["name"].removeprefix("cell/") not in _HELD_BACK_COLS and not str(b.get("source", "")).startswith(_HELD_BACK_PREFIXES)
+                if b["name"].removeprefix("cell/") not in _TRAJECTORY_COLS and not str(b.get("source", "")).startswith(_TRAJECTORY_PREFIXES)
             }
             self._lut = np.zeros(256, np.float32)
             c = self.directory.get("counts")
@@ -761,6 +762,67 @@ def _is_backed_matrix(mat: Any) -> bool:
 def _stored_by(mat: Any) -> Optional[str]:
     """How a table that AnnData keeps on disk is stored: ``csr``, ``csc`` or, where it is not sparse, None."""
     return getattr(mat, "format", None) or getattr(mat, "format_str", None)  # the second name is that of anndata 0.10
+
+
+def values_of(mat: Any) -> Any:
+    """The stored values of a table in memory or on disk, a slab of rows at a time."""
+    held = getattr(mat, "data", None) if hasattr(mat, "tocsr") and hasattr(mat, "nnz") else None
+    if isinstance(held, np.ndarray):
+        mat = held[:, None]
+    size = 4096 if held is None else 1 << 20
+    for start in range(0, mat.shape[0], size):
+        part = mat[start : start + size]
+        yield part.data if hasattr(part, "tocsr") else np.asarray(part)
+
+
+class _Unlogged:
+    """A table on disk whose slabs are read as they were before their logarithm was taken."""
+
+    def __init__(self, mat: Any, base: float):
+        self.mat, self.base, self.shape = mat, base, mat.shape
+        self.format = self.format_str = _stored_by(mat)
+
+    def __getitem__(self, at: Any) -> Any:
+        return _exp(self.mat[at], self.base)
+
+
+def _exp(mat: Any, base: float) -> Any:
+    """The inverse of a logarithm of 1 + x, given the natural logarithm of its base; zeros stay zeros."""
+    if not hasattr(mat, "tocsr"):
+        return np.expm1(np.asarray(mat, dtype=np.float32) * np.float32(base))
+    out = mat.copy()
+    out.data = np.expm1(out.data.astype(np.float32) * np.float32(base))
+    return out
+
+
+def _log_base(adata: Any) -> float:
+    """The natural logarithm of the base of the logarithm that scanpy says it took."""
+    base = adata.uns["log1p"].get("base") if hasattr(adata.uns["log1p"], "get") else None
+    return 1.0 if base is None else float(np.log(float(base)))
+
+
+def is_logged(adata: Any) -> bool:
+    """Whether scanpy took the logarithm of ``adata.X``, and nothing was done to it, such as scaling, since."""
+    if adata.X is None or "log1p" not in adata.uns:
+        return False
+    fractions, most = False, float(np.log(np.finfo(np.float32).max)) / _log_base(adata)
+    for part in values_of(adata.X):
+        if part.size:
+            if not np.isfinite(part).all() or part.min() < 0 or part.max() >= most:  # no count has such a logarithm
+                return False
+            fractions = fractions or not np.array_equal(part, np.trunc(part))
+    return fractions  # whole numbers are counts that were put back
+
+
+def counts_of(adata: Any, spec: Optional[dict[str, Any]] = None) -> Any:
+    """``adata.X`` before its logarithm was taken: the components of counts take it themselves.
+
+    ``spec`` is that of a reference, which may have been made from other values than counts.
+    """
+    if spec is not None and str(spec.get("mode", "")) != "counts_lognorm" or not is_logged(adata):
+        return adata.X
+    base = _log_base(adata)
+    return _Unlogged(adata.X, base) if _is_backed_matrix(adata.X) else _exp(adata.X, base)
 
 
 def rows_of(mat: Any) -> Any:

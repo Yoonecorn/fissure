@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import gzip
+import os
 import shutil
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -16,8 +19,10 @@ from ._pbx import (
     PbxReader,
     align_pbx_counts_raw,
     check_pbx_latent_compatibility,
+    counts_of,
     fit_pbx_counts_pca,
     in_gene_order,
+    is_logged,
     is_pbx_source,
     load_pbx_matrix_with_ref,
     transform_pbx_counts_pca,
@@ -56,7 +61,7 @@ def _placed(adata: Any, spec: dict[str, Any]):
             raise ValueError(f"The query lacks {lacks} of the {len(spec['gene_ids'])} genes of the reference.")
         return in_gene_order(adata.X, ids, spec["gene_ids"])
     place = transform_pbx_counts_pca if spec["rep"] == "counts_pca" else align_pbx_counts_raw
-    return place(adata.X, *_gene_keys(adata), spec, query_file_id=file_id)
+    return place(counts_of(adata, spec) if place is transform_pbx_counts_pca else adata.X, *_gene_keys(adata), spec, query_file_id=file_id)
 
 
 def _fitted_spec(adata: Any, name: str) -> Optional[dict[str, Any]]:
@@ -78,8 +83,8 @@ def _fitted_spec(adata: Any, name: str) -> Optional[dict[str, Any]]:
         if _row_hash_matrix(held)[1] == str(fit.get("provenance", {}).get("input_sha256", "")):
             return spec
         # Some of the cells that were fitted: their counts tell.
-        if held.shape[1] == int(spec["n_features"]) and len(held) and adata.X is not None and _is_count_table(adata.X):
-            again = transform_pbx_counts_pca(adata.X[:64], *_gene_keys(adata), spec)
+        if held.shape[1] == int(spec["n_features"]) and len(held) and adata.X is not None and (_is_count_table(adata.X) or is_logged(adata)):
+            again = transform_pbx_counts_pca(counts_of(adata, spec)[:64], *_gene_keys(adata), spec)
             if np.allclose(again, held[:64], rtol=0.0, atol=1e-3 * float(np.abs(held[:64]).max())):
                 return spec
     names, ids = _gene_keys(adata)
@@ -102,12 +107,29 @@ def _select_anndata_matrix(adata: Any, rep: str, spec: Optional[dict[str, Any]] 
         if "X_latent" in adata.obsm and ("pbx" in adata.uns or "panbiota" in adata.uns):
             return adata.obsm["X_latent"], _fitted_spec(adata, "X_latent")
     if rep in ("auto", "counts") and adata.n_vars > _PBX_PCA_DIM_THRESHOLD and adata.n_obs > 2:
-        return fit_pbx_counts_pca(adata.X, *_gene_keys(adata))
+        return fit_pbx_counts_pca(counts_of(adata), *_gene_keys(adata))
     if rep in ("auto", "counts", "X"):
         return adata.X, _fitted_spec(adata, "X")
     if rep in adata.obsm:
         return adata.obsm[rep], _fitted_spec(adata, rep)
-    raise KeyError(f"Representation {rep!r} not found in AnnData.")
+    raise KeyError(f"Representation {rep!r} not found in AnnData; it has {', '.join(['X', *adata.obsm])}.")
+
+
+def _check_components(new: str, ref: str, rep: str) -> None:
+    """Refuse components that the new cells computed for themselves, where both files are clustered on theirs."""
+    if not (new.lower().endswith(".h5ad") and ref.lower().endswith(".h5ad")):
+        return
+    import anndata as ad
+
+    from .tl import check_components
+
+    tables = [ad.read_h5ad(path, backed="r") for path in (new, ref)]
+    try:
+        if all((next((c for c in _AUTO_REPS if c in t.obsm), None) if rep == "auto" else rep) == "X_pca" and "X_pca" in t.obsm for t in tables):
+            check_components(*tables, tables[0].obsm["X_pca"])
+    finally:
+        for table in tables:
+            table.file.close()
 
 
 def _load_cli_input(
@@ -122,11 +144,15 @@ def _load_cli_input(
 
     low = source.lower()
     if low.endswith(".npy"):
+        if rep not in ("auto", "X"):
+            raise ValueError(f"{source!r} holds one matrix without a name, so --rep {rep} cannot be taken from it.")
         return np.load(source, allow_pickle=False), None, None, None
     if low.endswith(".npz"):
         d = np.load(source, allow_pickle=False)
         try:
-            key = rep if (rep != "auto" and rep in d) else ("X" if "X" in d else ("X_pca" if "X_pca" in d else d.files[0]))
+            key = rep if rep != "auto" else next((k for k in ("X", "X_pca", *d.files) if k in d), None)
+            if key not in d:
+                raise KeyError(f"No array {key!r} in {source!r}; it holds {', '.join(d.files) or 'none'}." if d.files else f"{source!r} holds no arrays.")
             return d[key], None, None, None
         finally:
             d.close()
@@ -249,6 +275,23 @@ def _stream_delimited(
         fh.write(chunk + "\n")
 
 
+def _output_format(out_path: Optional[str]) -> tuple[str, bool]:
+    """The format that the name of the output asks for, and whether it is to be gzipped."""
+    if out_path is None or out_path == "-":
+        return "tsv", False
+    low = out_path.lower()
+    packed = low.endswith(".gz")
+    kind = Path(low[:-3] if packed else low).suffix.lstrip(".")
+    if kind in ("tsv", "csv", "txt"):
+        return ("csv" if kind == "csv" else "tsv"), packed
+    if kind in ("npy", "h5ad") and not packed:
+        return kind, False
+    path = Path(out_path)
+    if path.exists() and not (path.is_file() or path.is_dir()):
+        return "tsv", False  # a pipe or a device
+    raise ValueError(f"Unknown output format for {out_path!r}; expected .tsv, .csv or .txt (also with .gz), .npy, .h5ad, or - for the terminal.")
+
+
 def _write_output(
     out_path: Optional[str],
     labels: np.ndarray,
@@ -259,22 +302,19 @@ def _write_output(
     confidence: Optional[np.ndarray] = None,
     novelty: Optional[np.ndarray] = None,
 ) -> None:
-    if out_path is not None:
-        low = out_path.lower()
-        if low.endswith(".npy"):
-            Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-            np.save(out_path, np.asarray(labels, dtype=np.int32))
-            return
-        if low.endswith(".h5ad"):
-            _write_h5ad_output(out_path, labels, barcodes, adata=adata, X=X, confidence=confidence, novelty=novelty)
-            return
-    sep = "," if (out_path is not None and out_path.lower().endswith(".csv")) else "\t"
+    kind, packed = _output_format(out_path)
+    more = {"confidence": confidence, "novelty": novelty}
     if out_path is None or out_path == "-":
-        _stream_delimited(sys.stdout, sep, labels, barcodes, confidence=confidence, novelty=novelty)
+        _stream_delimited(sys.stdout, "\t", labels, barcodes, **more)
+        return
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    if kind == "npy":
+        np.save(out_path, np.asarray(labels, dtype=np.int32))
+    elif kind == "h5ad":
+        _write_h5ad_output(out_path, labels, barcodes, adata=adata, X=X, **more)
     else:
-        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-        with open(out_path, "w", encoding="utf-8", buffering=1024 * 1024) as fh:
-            _stream_delimited(fh, sep, labels, barcodes, confidence=confidence, novelty=novelty)
+        with gzip.open(out_path, "wt", encoding="utf-8") if packed else open(out_path, "w", encoding="utf-8", buffering=1024 * 1024) as fh:
+            _stream_delimited(fh, "," if kind == "csv" else "\t", labels, barcodes, **more)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -283,13 +323,13 @@ def build_parser() -> argparse.ArgumentParser:
         description="FISSURE: zero-tuning multiscale statistical-flow hierarchical clustering.",
     )
     p.add_argument("input", help="Input dataset (.pbx file or HTTP(S) URL, .npy, .npz, or .h5ad).")
-    p.add_argument("-o", "--output", default=None, help="Output file (.h5ad, .tsv, .csv, or .npy; default stdout TSV).")
+    p.add_argument("-o", "--output", default=None, help="Output file (.tsv, .csv, .tsv.gz, .csv.gz, .npy, or .h5ad; default stdout TSV).")
     p.add_argument(
         "--rep",
         default="auto",
-        help="Matrix representation ('auto', 'latent', 'counts', or .h5ad obsm key; default: auto).",
+        help="Matrix representation ('auto', 'latent', 'counts', or the name of an .h5ad obsm entry or .npz array; default: auto).",
     )
-    p.add_argument("--device", default="auto", choices=("auto", "cpu", "gpu"), help="Compute device (default: auto).")
+    p.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda", "gpu"), help="Compute device; gpu is another name for cuda (default: auto).")
     p.add_argument("--threads", type=int, default=None, help="Number of CPU threads to use (default: auto).")
     p.add_argument("--n-clusters", type=int, default=None, help="Optional target cluster count cut K.")
     p.add_argument(
@@ -301,25 +341,38 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
+def _run(args: argparse.Namespace) -> None:
+    _output_format(args.output)  # before a long fit, not after it
+    if args.n_clusters is not None and args.n_clusters < 1:
+        raise ValueError(f"--n-clusters must be at least 1, got {args.n_clusters}.")
+    if args.threads is not None and args.threads < 1:
+        raise ValueError(f"--threads must be at least 1, got {args.threads}.")
+    model = Fissure(device=args.device, n_threads=args.threads)
     if args.predict_ref is not None:
         X_ref, _, ref_spec, _ = _load_cli_input(args.predict_ref, rep=args.rep)
+        if ref_spec is None:
+            _check_components(args.input, args.predict_ref, args.rep)
         X, barcodes, _, adata = _load_cli_input(args.input, rep=args.rep, pbx_ref=ref_spec)
-        model = Fissure(device=args.device, n_threads=args.threads).fit(X_ref)
-        probs, novelty = model.predict_proba(X)
-        if args.n_clusters is not None:
-            labels = model.predict(X, n_clusters=args.n_clusters)
-            conf = None
-        else:
-            labels = np.argmax(probs, axis=1).astype(np.int32)
-            conf = np.max(probs, axis=1).astype(np.float32)
-        _write_output(args.output, labels, barcodes, adata=adata, X=X, confidence=conf, novelty=novelty)
+        labels, conf, novelty, _ = model.fit(X_ref)._transfer_cut(X, args.n_clusters)
+        _write_output(args.output, labels, barcodes, adata=adata, X=X, confidence=conf.astype(np.float32), novelty=novelty)
     else:
         X, barcodes, _, adata = _load_cli_input(args.input, rep=args.rep)
-        model = Fissure(device=args.device, n_threads=args.threads).fit(X)
+        model.fit(X)
         labels = model.cut(args.n_clusters) if args.n_clusters is not None else model.labels_
         _write_output(args.output, labels, barcodes, adata=adata, X=X)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        _run(args)
+    except BrokenPipeError:  # the reader, such as head, has seen enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 1
+    except (ValueError, KeyError, OSError, EOFError, RuntimeError, MemoryError, ImportError, zipfile.BadZipFile) as error:
+        message = str(error.args[0] if isinstance(error, KeyError) and error.args else error) or type(error).__name__
+        print(f"fissure: error: {' '.join(message.split())}", file=sys.stderr)
+        return 2
     return 0
 
 

@@ -18,7 +18,6 @@ from scipy import sparse
 from scipy.sparse.csgraph import connected_components
 
 from ._parts import Part, assemble, elsewhere, grain, level, meet, name, names, tell, unite, whole
-from ._spikes import Principal, spiked_axes
 
 
 def _halves(place, count, contacts):
@@ -162,6 +161,20 @@ class Group:
             square[at, label] = np.where(rest > 0.0, own * count[label] / np.where(rest > 0.0, rest, 1.0), 0.0)
             label = np.unique(square.argmin(axis=1), return_inverse=True)[1]
 
+    def _rank(self):
+        """In how many directions the sites vary (zero-copy Gram on wide tables d > n)."""
+        n_sites, d = self.place.shape
+        if d > n_sites:
+            sw = np.sqrt(self.count)
+            gram = np.zeros((n_sites, n_sites), dtype=np.float64)
+            for c0 in range(0, d, 512):
+                s_c = np.ascontiguousarray(self.place[:, c0:c0 + 512], dtype=np.float64)
+                gram += self.matmul(s_c, s_c.T)
+            gram *= np.outer(sw, sw)
+            return int(np.count_nonzero(_varies(self.eigh(gram)[0], d)))
+        rows = self.place * np.sqrt(self.count)[:, None]
+        return int(np.count_nonzero(_varies(self.eigh(self.matmul(rows.T, rows))[0], n_sites)))
+
     def _span(self, ids, label):
         """Rows of every piece, the directions in which their centres lie, and every direction as a mix of centres."""
         count = np.bincount(label, weights=self.count[ids])
@@ -180,59 +193,44 @@ class Group:
         return self._span(np.arange(len(self.place)), self.pieces)
 
     def worth(self):
-        """Which directions, found in one half of the rows, hold the contacts of the other half together.
-
-        They are those in which the pieces of the graph lie apart, and those with
-        more variance than noise has. Either counts only if it holds up.
-        """
+        """Whether contacts hold together in the held-out half-split directions more than across all directions."""
         k_max = int(self.pieces.max())
-        n_sites, d = self.place.shape
-        rows = Principal(self.place, self.count, self.eigh, self.matmul)
-        self._spikes = spiked_axes(rows)
-        self._cand_modes = []
-        if k_max == 0 and self._spikes is None:
+        if k_max == 0:
             return False
-        r = self.rank = rows.rank
-        del rows
-        if r <= 1:
-            return False
-        can_pieces = not (k_max >= r and self.span[1].shape[1] >= r)
-        can_spikes = self._spikes is not None and self._spikes[1].shape[1] < r
-        if not can_pieces and not can_spikes:
+        r = self.rank = self._rank()
+        # Settling can only decrease or keep piece count, and span rank <= k_settled - 1 <= k_max.
+        # Only settle eagerly when k_max >= r; otherwise span rank < r is mathematically guaranteed!
+        if k_max >= r and self.span[1].shape[1] >= r:
             return False
         first, second = _halves(self.place, self.count, self.contacts())
         if min(len(first), len(second)) < 2:
             return False
+        n_sites, d = self.place.shape
         halves = []
         for own in (first, second):
             label, count = self.walk(own), self.count[own]
             if d > n_sites:
+                # Wide table: slabbed surroundings without copying full n_half x d float64 arrays twice!
                 mu_h = self.matmul(count, self.place[own]) / count.sum()
                 halves.append((label, count, own, mu_h, self.half))
             else:
                 place = self.place[own] - self.matmul(count, self.place[own]) / count.sum()
                 mean, mass, _ = self.half.surroundings(place)
                 halves.append((label, count, place, mean, mass > 0.0))
-
-        def score_wide(mode: str) -> float:
+        if d > n_sites:
+            # Evaluate held-out half-split test in 512-col slabs (peak extra RAM <= 24 MB on 3k x 20k!)
             gain, weight, least = [], [], 0.0
-            for (label, count, own_a, mu_a, _), (_, there, own_b, mu_b, half_b) in (halves, halves[::-1]):
-                if mode == "pieces":
-                    if label.max() == 0:
-                        continue
-                    n_lbl = np.bincount(label, weights=count)
-                    k_a = len(n_lbl)
-                    axes = np.zeros((k_a, d), dtype=np.float64)
-                    for c0 in range(0, d, 512):
-                        sl = slice(c0, c0 + 512)
-                        p_a = self.place[own_a, sl] - mu_a[sl]
-                        axes[:, sl] = _sums(label, p_a * count[:, None]) / np.sqrt(n_lbl)[:, None]
-                else:
-                    found = spiked_axes(Principal(self.place[own_a], count, self.eigh, self.matmul))
-                    if found is None:
-                        continue
-                    axes = found[0]
-                    k_a = len(axes)
+            for idx_pair, ((label, count, own_a, mu_a, _), (_, there, own_b, mu_b, half_b)) in enumerate((halves, halves[::-1])):
+                if label.max() == 0:
+                    continue
+                n_lbl = np.bincount(label, weights=count)
+                k_a = len(n_lbl)
+                # Build axes (k_a x d) — tiny (e.g. 5 x 20,000 = 800 KB!)
+                axes = np.zeros((k_a, d), dtype=np.float64)
+                for c0 in range(0, d, 512):
+                    sl = slice(c0, c0 + 512)
+                    p_a = self.place[own_a, sl] - mu_a[sl]
+                    axes[:, sl] = _sums(label, p_a * count[:, None]) / np.sqrt(n_lbl)[:, None]
                 nb = len(own_b)
                 sq_rows = np.zeros(nb, dtype=np.float64)
                 dot_rm = np.zeros(nb, dtype=np.float64)
@@ -257,81 +255,44 @@ class Group:
                     continue
                 th = there[held]
                 length = (th * sq_rows[held]).sum() / th.sum()
-                if not (length > 0.0):
-                    continue
                 share = (th * dot_rm[held]).sum() / th.sum() / length
                 rest = (th * np.maximum(0.0, sq_mean[held] - 2.0 * share * dot_rm[held] + (share * share) * sq_rows[held])).sum() / th.sum()
                 square = self.matmul(axes, axes.T)
                 unit = np.trace(square) * length / r
-                if not (unit > 0.0):
-                    continue
                 a_h, b_h = a_proj[held], b_proj[held]
                 gain.append((np.einsum("ij,ij->i", a_h, b_h) - share * _squares(a_h)) / unit)
                 weight.append(th)
                 least += th.sum() * (square * square).sum() * length / r * rest / r / unit ** 2
             if not gain:
-                return 0.0
-            gain_v, weight_v = np.concatenate(gain), np.concatenate(weight)
-            n_tot = weight_v.sum()
-            mean_v, units = (weight_v * gain_v).sum() / n_tot, n_tot * n_tot / (weight_v * weight_v).sum()
-            if not (mean_v > 0.0 and units > 1.0):
-                return 0.0
-            spread = 2.0 * max((weight_v * (gain_v - mean_v) ** 2).sum(), least) / n_tot
-            denom = spread * math.log(units)
-            return float((mean_v * mean_v * units) / denom) if denom > 0.0 else (math.inf if mean_v > 0.0 else 0.0)
+                return False
+            gain, weight = np.concatenate(gain), np.concatenate(weight)
+            n = weight.sum()
+            mean_g, units = (weight * gain).sum() / n, n * n / (weight * weight).sum()
+            spread = 2.0 * max((weight * (gain - mean_g) ** 2).sum(), least) / n
+            return bool(mean_g > 0.0 and mean_g * mean_g * units > spread * math.log(units))
 
-        def score_tall(mode: str) -> float:
-            gain, weight, least = [], [], 0.0
-            for (label, count, place, *_), (_, there, rows, mean, held) in (halves, halves[::-1]):
-                if not held.any():
-                    continue
-                if mode == "pieces":
-                    if label.max() == 0:
-                        continue
-                    n_l = np.bincount(label, weights=count)
-                    axes = _sums(label, place * count[:, None]) / np.sqrt(n_l)[:, None]
-                else:
-                    found = spiked_axes(Principal(place, count, self.eigh, self.matmul))
-                    if found is None:
-                        continue
-                    axes = found[0]
-                th, rw, mn = there[held], rows[held], mean[held]
-                length = (th * _squares(rw)).sum() / th.sum()
-                if not (length > 0.0):
-                    continue
-                share = (th * np.einsum("ij,ij->i", rw, mn)).sum() / th.sum() / length
-                rest = (th * _squares(mn - share * rw)).sum() / th.sum()
-                a, b, square = self.matmul(rw, axes.T), self.matmul(mn, axes.T), self.matmul(axes, axes.T)
-                unit = np.trace(square) * length / r
-                if not (unit > 0.0):
-                    continue
-                gain.append((np.einsum("ij,ij->i", a, b) - share * _squares(a)) / unit)
-                weight.append(th)
-                least += th.sum() * (square * square).sum() * length / r * rest / r / unit ** 2
-            if not gain:
-                return 0.0
-            gain_v, weight_v = np.concatenate(gain), np.concatenate(weight)
-            n_tot = weight_v.sum()
-            mean_v, units = (weight_v * gain_v).sum() / n_tot, n_tot * n_tot / (weight_v * weight_v).sum()
-            if not (mean_v > 0.0 and units > 1.0):
-                return 0.0
-            spread = 2.0 * max((weight_v * (gain_v - mean_v) ** 2).sum(), least) / n_tot
-            denom = spread * math.log(units)
-            return float((mean_v * mean_v * units) / denom) if denom > 0.0 else (math.inf if mean_v > 0.0 else 0.0)
-
-        scorer = score_wide if d > n_sites else score_tall
-        scored = []
-        if can_pieces:
-            z2_p = scorer("pieces")
-            if z2_p > 1.0:
-                scored.append((z2_p, "pieces"))
-        if can_spikes:
-            z2_s = scorer("spikes")
-            if z2_s > 1.0:
-                scored.append((z2_s, "spikes"))
-        scored.sort(key=lambda item: item[0], reverse=True)
-        self._cand_modes = [m for _, m in scored]
-        return len(self._cand_modes) > 0
+        gain, weight, least = [], [], 0.0
+        for (label, count, place, *_), (_, there, rows, mean, held) in (halves, halves[::-1]):
+            if label.max() == 0 or not held.any():
+                continue
+            n = np.bincount(label, weights=count)
+            axes = _sums(label, place * count[:, None]) / np.sqrt(n)[:, None]
+            there, rows, mean = there[held], rows[held], mean[held]
+            length = (there * _squares(rows)).sum() / there.sum()
+            share = (there * np.einsum("ij,ij->i", rows, mean)).sum() / there.sum() / length
+            rest = (there * _squares(mean - share * rows)).sum() / there.sum()
+            a, b, square = self.matmul(rows, axes.T), self.matmul(mean, axes.T), self.matmul(axes, axes.T)
+            unit = np.trace(square) * length / r
+            gain.append((np.einsum("ij,ij->i", a, b) - share * _squares(a)) / unit)
+            weight.append(there)
+            least += there.sum() * (square * square).sum() * length / r * rest / r / unit ** 2
+        if not gain:
+            return False
+        gain, weight = np.concatenate(gain), np.concatenate(weight)
+        n = weight.sum()
+        mean, units = (weight * gain).sum() / n, n * n / (weight * weight).sum()
+        spread = 2.0 * max((weight * (gain - mean) ** 2).sum(), least) / n
+        return bool(mean > 0.0 and mean * mean * units > spread * math.log(units))
 
     def _joined(self, label):
         """The same labels, each in one piece on the contacts in all directions."""
@@ -357,38 +318,19 @@ class Group:
 
     def parts(self):
         """What the completed view shows, its connected parts in all directions, and passage."""
-        modes = getattr(self, "_cand_modes", None)
-        if modes is None:
-            modes = ["pieces"] if self.pieces.max() > 0 else []
-        if not modes:
+        if self.pieces.max() == 0:
+            return None
+        count, axes, mix = self.span
+        if self.pieces.max() == 0 or axes.shape[1] == 0 or axes.shape[1] == self.place.shape[1]:
             return None
         around = mean, mass, _ = self.around(self.place)
         own = np.einsum("ij,ij->i", self.place, self.place - mean)
-        for mode in modes:
-            if mode == "pieces":
-                if self.pieces.max() == 0:
-                    continue
-                count, axes, mix = self.span
-                if self.pieces.max() == 0 or axes.shape[1] == 0 or axes.shape[1] >= self.place.shape[1]:
-                    continue
-                shift = own[:, None] * (mix[self.pieces] / count[self.pieces][:, None])
-            else:
-                spikes = getattr(self, "_spikes", None)
-                if spikes is None:
-                    continue
-                _, axes, w_tot = spikes
-                if axes.shape[1] == 0 or axes.shape[1] >= self.rank:
-                    continue
-                mu_all = self.matmul(self.count, self.place) / w_tot
-                xc_all = self.place - mu_all
-                proj_sp = self.matmul(xc_all, axes)
-                shift = (self.count[:, None] / w_tot) * proj_sp
-            shown = np.unique(self.see(axes, shift), return_inverse=True)[1]
-            if shown.max() == 0:
-                continue
-            part = self._joined(shown)
-            return shown, part, Passage(part, self.count, self.place, around, self.strides(self.place, mean, mass, part), self.leads)
-        return None
+        less = mix[self.pieces] / count[self.pieces][:, None]
+        shown = np.unique(self.see(axes, own[:, None] * less), return_inverse=True)[1]
+        if shown.max() == 0:
+            return None
+        part = self._joined(shown)
+        return shown, part, Passage(part, self.count, self.place, around, self.strides(self.place, mean, mass, part), self.leads)
 
 
 class Table:
@@ -495,7 +437,7 @@ class Table:
 
     def _whole(self):
         """The parts of this table that a completed view of all of it shows, or None."""
-        if len(self.count) <= 2:
+        if len(self.count) <= 2 or self.pieces.max() == 0:
             return None
         group = self.view(None, None)
         # Exact same boolean condition (`worth()` AND `merged.max() > 0`), evaluated BEFORE expensive

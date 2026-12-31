@@ -21,12 +21,17 @@ from .. import _view
 from .._graph_embed import fit_graph_with_fissure
 from .._io import load_model, save_model
 from .._pbx import is_pbx_source, load_pbx_matrix, load_pbx_matrix_with_ref, rows_of
-from .._parts import doubled, elsewhere, keep_all, moved, places, within
+from .._parts import doubled, elsewhere, keep_all, moved, places, tell_few_rows, within
 from . import _native
 from ._device import resolve_device
 from ._graph import contacts, query, shell
 from ._stats import _Blocks, _Seen, coarsen, dense
 from ._support import _TILE, CAPACITY, Rows, quadrature, tiles
+
+# Votes are given in single precision.
+_CLOSE = 8.0 * float(np.finfo(np.float32).eps)
+# A smaller share of a row's vote is lost when it is rounded next to the others.
+_FAINT = 0.5 * float(np.finfo(np.float32).eps)
 
 
 def _contact_order(contacts, volume):
@@ -92,6 +97,8 @@ def _canonical_order(z, sites, count):
 
 
 def _validate_n_clusters(n_clusters: int) -> int:
+    if isinstance(n_clusters, (bool, np.bool_)):
+        raise ValueError(f"n_clusters must be a positive integer, got {n_clusters!r}.")
     requested = operator.index(n_clusters)
     if requested < 1:
         raise ValueError("n_clusters must be >= 1.")
@@ -569,11 +576,12 @@ class _Table(_view.Table):
             owner, sites, count, spread, graph = self.owner, self.sites, self.count, self.spread, self.graph
             if not whole:
                 owner, sites, count = self.within(ids, rows), sites.select(ids), count[ids]
+                known = None if graph is None or graph.known is None else (graph.known[0], graph.known[1][ids])
                 spread = None if spread is None else spread[ids]
                 if len(ids) == 1:
                     graph = None
                 elif own:
-                    graph = contacts(sites, count, len(values), spread, shell=False)[0].among(np.arange(len(ids)), (sites.unit / x.source.unit) ** 2)
+                    graph = contacts(sites, count, len(values), spread, shell=False, known=known)[0].among(np.arange(len(ids)), (sites.unit / x.source.unit) ** 2)
                 else:
                     graph = graph.among(ids, length)
             yield _Table(array, index, self.device, self.pages, x, values, sites, owner, count, spread, graph, self.top)
@@ -920,6 +928,8 @@ class Fissure:
                 model._fit(array, None, pages=False)
         model._pbx_ref = pbx_ref
         self.__dict__.update(model.__dict__)
+        if not getattr(self, "_from_graph", False):
+            tell_few_rows(self)
         return self
 
     def _fit(self, array, index, *, pages=True, others=()):
@@ -1435,6 +1445,32 @@ class Fissure:
             need_proba=(2 if exact_all else int(bool(need_proba or need_novelty))), need_novelty=need_novelty,
         )
 
+    def _leading(self, raw, share):
+        """Votes from which the largest of each row can be read, given the shares of the groups.
+
+        No cluster gets more than its whole group, and one of k clusters gets at
+        least a k-th of it. Only groups that can hold the largest vote are asked.
+        """
+        probs, best = np.zeros((len(raw), self.n_clusters_), dtype=np.float64), np.zeros(len(raw))
+        for ci, child in enumerate(self._children):
+            best = np.maximum(best, share[:, ci] / child.n_clusters_)
+            if child.n_clusters_ == 1:
+                probs[:, self._cc_leaf_maps[ci][0]] = share[:, ci]
+        first = share.argmax(axis=1)
+        for likely in (True, False):  # a large vote early on spares the others
+            for ci, child in enumerate(self._children):
+                if child.n_clusters_ == 1:
+                    continue
+                own, dest = share[:, ci], self._cc_leaf_maps[ci]
+                asked = np.flatnonzero(((first == ci) == likely) & (own > 0.0) & (own >= best * (1.0 - _CLOSE)))
+                for rows, whole in ((asked[own[asked] == 1.0], True), (asked[own[asked] != 1.0], False)):
+                    if len(rows):
+                        vote = own[rows, None] * child._vote_raw(raw[rows], need_proba=not whole, need_novelty=False)[0]
+                        probs[rows[:, None], dest[None, :]] = vote
+                        best[rows] = np.maximum(best[rows], vote.max(axis=1))
+        total = share.sum(axis=1, keepdims=True, dtype=np.float64)
+        return (probs / np.where(total > 0.0, total, 1.0)).astype(np.float32)
+
     def _vote_raw(self, raw, *, labels_ref=None, n_classes=None, fine_map=None, fine_n_classes=None, need_proba=True, need_novelty=True, state=None):
         """Evaluate unified within-cluster votes on a raw float64 tile, composing disconnected components."""
         if self._children is None:
@@ -1443,6 +1479,7 @@ class Fissure:
         all_single = (not use_fine) and all(
             child._children is None and child.n_clusters_ == 1 for child in self._children
         )
+        leading = not (use_fine or all_single or need_proba or need_novelty)
         p_comp, _ = self._vote(
             raw,
             labels_ref=self._cc_labels_ref,
@@ -1450,6 +1487,9 @@ class Fissure:
             need_proba=(True if not all_single else (need_proba or need_novelty)),
             need_novelty=False,
         )
+        if leading:
+            return self._leading(raw, p_comp), None
+        p_comp = np.where(p_comp < _FAINT, 0.0, p_comp)
         width_out = fine_n_classes if use_fine else self.n_clusters_
         probs = np.zeros((len(raw), width_out), dtype=np.float64)
         novelty = np.zeros(len(raw), dtype=np.float64) if need_novelty else None
@@ -1556,6 +1596,11 @@ class Fissure:
         return pred, conf, novelty
 
     def _transfer_cut(self, X_new: np.ndarray, n_clusters: Optional[int], *, need_novelty: bool = True):
+        """Labels, confidence, novelty and number of clusters at one level of the hierarchy."""
+        with _native.thread_scope(self.n_threads):
+            return self._transfer_level(X_new, n_clusters, need_novelty)
+
+    def _transfer_level(self, X_new: np.ndarray, n_clusters: Optional[int], need_novelty: bool):
         if getattr(self, "_graph_only", False):
             raise ValueError("predict()/predict_proba() is not available on a model fitted via fit_graph() without feature coordinates.")
         if self._sites is None:
@@ -1589,9 +1634,7 @@ class Fissure:
 
     def predict(self, X_new: np.ndarray, n_clusters: Optional[int] = None) -> np.ndarray:
         """Transfer labels, optionally matching the IDs of ``cut(n_clusters)``."""
-        with _native.thread_scope(self.n_threads):
-            labels, _, _, _ = self._transfer_cut(X_new, n_clusters, need_novelty=False)
-        return labels
+        return self._transfer_cut(X_new, n_clusters, need_novelty=False)[0]
 
 def fissure(X: np.ndarray, device: str = "auto", n_threads: Optional[int] = None) -> np.ndarray:
     """Fit FISSURE and return flat cluster labels."""

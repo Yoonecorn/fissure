@@ -37,7 +37,7 @@ SCORE = os.path.join(HERE, "final_scorecard.json")
 BASE = os.path.join(HERE, "baselines_dev.json")
 FONTS = "/usr/share/fonts/truetype/liberation" 
 
-# Colours, type and line weights are those of Figure 1 (benchmarks/make_figures.py). FISSURE is navy throughout;
+# Colours, type, line weights and names of datasets are those of Figure 1 (benchmarks/make_figures.py). FISSURE is navy throughout;
 # its CPU runs take the lighter navy of Figure 1's hierarchy panel and a square marker.
 NAVY, NAVY_MID, GOLD = "#2E3B8E", "#6573BE", "#E6A020"
 GREY, INK, SOFT, CRIMSON, BAND = "#7A7A7A", "#222222", "#555555", "#B8322A", "#F3F4F7"
@@ -59,7 +59,8 @@ OTHERS = [("leiden_res_1.0", "Leiden (default)", "o", GOLD, "white", 3.8), ("phe
           ("hdbscan_15", "HDBSCAN", "D", "none", GREY, 3.2)]
 
 HELD_POINTS = [("pbmc3k", "PBMC 3k"), ("mnist_70k", "MNIST"), ("hydra_22k", "Hydra"), ("human_lung", "Human lung"),
-               ("fmnist_70k", "Fashion-MNIST"), ("immune_33k", "Human immune"), ("heart_60k", "Human heart")]
+               ("fmnist_70k", "Fashion-MNIST"), ("immune_33k", "Human immune"), ("heart_60k", "Human heart"),
+               ("human_pancreas", "Human pancreas"), ("paul15", "Blood progenitors")]
 
 # (metric, what was left out of the fit; for a mean, one fit for each digit or pair). In all but the row marked with a dagger the known classes are scored on
 # points held out of the fit as well; in that row they are the fitted points themselves.
@@ -289,7 +290,7 @@ def plate(D, path):
     # C: points held out of the fit
     y0, drop, tall2 = 3.88, 0.44, 1.6
     placed = D["placed"]
-    near = [k for k, r in placed.items() if abs(r["new"] - r["full"]) < 0.02]
+    near = [k for k, r in placed.items() if r["new"] > r["full"] - 0.02]
     P.title(left, y0, "C", f"Unseen points score like fitted ones on {len(near)} of {len(placed)} datasets",
             "Fitted on 80% of the points, then predict() on the other 20%")
     ax = P.ax(1.02, y0 + drop, 1.42, tall2)

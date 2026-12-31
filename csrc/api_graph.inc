@@ -36,6 +36,63 @@ extern "C" int fissure_ranked(const Source* sites, const double* spread, i64 k, 
   });
 }
 
+// The same for some rows, id[0] < id[1] < ..., of a table whose own rankings are known, in the same
+// frame and with the same spreads. A row's ranking holds that of the subset wherever it has k of them.
+extern "C" int fissure_ranked_among(const Source* sites, const double* spread, i64 k, i64 columns, const u16* known, i64 all, i64 stride, const i64* id,
+                                    u16* idx, double* dist, double* saved, int threads) {
+  return guard([&] {
+    const i64 n = sites->n;
+    std::vector<i32> place(static_cast<std::size_t>(all), -1);
+    for (i64 i = 0; i < n; ++i) place[static_cast<std::size_t>(id[i])] = static_cast<i32>(i);
+    std::vector<u8> whole(static_cast<std::size_t>(n), 0);
+    parallel_for(n, 256, threads, [&](i64 a, i64 b, int) {
+      Gauge gauge(*sites, *sites);
+      for (i64 i = a; i < b; ++i) {
+        const u16* from = known + id[i] * stride;
+        u16* to = idx + i * k;
+        i64 have = 0;
+        for (i64 c = 0; c < stride && have < k; ++c) {
+          const i32 j = place[from[c]];
+          if (j >= 0) to[have++] = static_cast<u16>(j);
+        }
+        if (have < k) continue;
+        whole[static_cast<std::size_t>(i)] = 1;
+        gauge.stand(i);
+        for (i64 c = 0; c < (saved ? k : columns); ++c) {
+          const double d2 = gauge(to[c]) + (spread ? spread[i] + spread[to[c]] : 0.0);
+          if (saved) saved[i * k + c] = d2;
+          if (c < columns) dist[i * columns + c] = std::sqrt(d2);
+        }
+      }
+    });
+    std::vector<i64> rest;
+    for (i64 i = 0; i < n; ++i) {
+      if (!whole[static_cast<std::size_t>(i)]) rest.push_back(i);
+    }
+    if (rest.empty()) return;
+    std::vector<u32> held;
+    const Source asked = select(*sites, static_cast<i64>(rest.size()), [&](i64 i) { return rest[static_cast<std::size_t>(i)]; }, held);
+    std::vector<double> own;
+    if (spread) {
+      for (i64 i : rest) own.push_back(spread[i]);
+    }
+    Ranking want;
+    want.k = k + 1;  // a row finds itself among the others
+    want.ref_spread = spread;
+    want.query_spread = spread ? own.data() : nullptr;
+    nearest(*sites, asked, &want, 1, threads, [&](int, i64 q, const u32* near, const double* d2, i64 found) {
+      const i64 i = rest[static_cast<std::size_t>(q)];
+      for (i64 c = 0, t = 0; c < found && t < k; ++c) {
+        if (static_cast<i64>(near[c]) == i) continue;
+        idx[i * k + t] = static_cast<u16>(near[c]);
+        if (saved) saved[i * k + t] = d2[c];
+        if (t < columns) dist[i * columns + t] = std::sqrt(d2[c]);
+        ++t;
+      }
+    });
+  });
+}
+
 extern "C" int fissure_neighbours(const Source* sites, const double* spread, i64 k, i64 columns, u16* idx, double* dist, u16* plain, double* dilation,
                                   int threads) {
   return fissure_ranked(sites, spread, k, columns, idx, dist, plain, dilation, nullptr, threads);

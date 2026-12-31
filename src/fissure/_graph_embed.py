@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import heapq
 from typing import Tuple
 
 import numpy as np
 from scipy import sparse
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import eigsh
+from scipy.special import gammaln
 
 
 def validate_and_symmetrize_graph(adjacency) -> sparse.csr_matrix:
@@ -92,6 +94,97 @@ def embed_connected_component(A_sub: sparse.csr_matrix) -> np.ndarray:
     return np.ascontiguousarray(Phi, dtype=np.float64)
 
 
+def supported(A_sub: sparse.csr_matrix, label: np.ndarray) -> np.ndarray:
+    """Join groups that the edges do not tell apart.
+
+    In coordinates made from a few modes, a group falls into pieces wherever the number
+    of its edges to other groups jumps from one vertex to the next. The edges inside the
+    group know nothing of these pieces. Two groups are kept apart if the edges among
+    them are likelier with two groups than with one, given all degrees, by more than it
+    takes to write down which vertex is in which group (Karrer & Newman 2011 for the
+    likelihood). Weights count as edges of the mean weight that an edge's end sees.
+    """
+    k = int(label.max()) + 1
+    if k == 1:
+        return label
+    member = sparse.csr_matrix((np.ones(len(label)), (label, np.arange(len(label)))), shape=(k, len(label)))
+    edges = (member @ A_sub @ member.T).toarray() * (A_sub.sum() / A_sub.multiply(A_sub).sum())
+    size, home = np.bincount(label).astype(np.float64), np.arange(k)
+
+    def evidence(a, b):
+        e = edges[np.ix_((a, b), (a, b))]
+        total, ends = e.sum(), e.sum(axis=1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            gain = 0.5 * np.nansum(np.where(e > 0.0, e * np.log(e * total / np.outer(ends, ends)), 0.0))
+        return gain - (gammaln(size[a] + size[b] + 1.0) - gammaln(size[a] + 1.0) - gammaln(size[b] + 1.0))
+
+    pairs = {(a, b): evidence(a, b) for a, b in zip(*np.nonzero(np.triu(edges, 1)))}
+    while pairs:
+        (a, b), least = min(pairs.items(), key=lambda item: (item[1], item[0]))
+        if least >= 0.0:
+            break
+        edges[a] += edges[b]
+        edges[:, a] += edges[:, b]
+        edges[b] = edges[:, b] = 0.0
+        size[a] += size[b]
+        home[home == b] = a
+        pairs = {pair: found for pair, found in pairs.items() if not {a, b} & set(pair)}
+        for c in np.flatnonzero(edges[a]):
+            if c != a:
+                pair = (min(a, c), max(a, c))
+                pairs[pair] = evidence(*pair)
+    return np.unique(home, return_inverse=True)[1].astype(np.int32)[label]
+
+
+def _linkage(A_sym: sparse.csr_matrix, labels: np.ndarray, K: int) -> np.ndarray:
+    """Join the two groups with the most edge weight per pair of vertices, again and again; last those without edges.
+
+    Only pairs with edges are held, so that many isolated vertices take no more memory than a few.
+    """
+    n = len(labels)
+    member = sparse.csr_matrix((np.ones(n), (labels, np.arange(n))), shape=(K, n))
+    between = sparse.coo_matrix(member @ A_sym @ member.T)
+    size = list(np.bincount(labels, minlength=K).astype(np.float64))
+    near = [{} for _ in range(K)]
+    for u, v, w in zip(between.row.tolist(), between.col.tolist(), between.data.tolist()):
+        if u != v and w > 0.0:
+            near[u][v] = w
+
+    def tied(u, v):
+        return -near[u][v] / max(size[u] * size[v], 1.0), u, v
+
+    heap = [tied(u, v) for u in range(K) for v in near[u] if u < v]
+    heapq.heapify(heap)
+    alive, rows = set(range(K)), []
+
+    def join(u, v, height):  # heights rise by themselves, up to rounding
+        rows.append([float(u), float(v), max(height, rows[-1][2]) if rows else height, size[u] + size[v]])
+        size.append(size[u] + size[v])
+        alive.difference_update((u, v))
+        alive.add(len(size) - 1)
+
+    while heap:
+        tie, u, v = heapq.heappop(heap)
+        if u not in alive or v not in alive:
+            continue
+        join(u, v, 1.0 / (1.0 - tie))
+        new, joined = len(size) - 1, {}
+        for old in (u, v):
+            for other, w in near[old].items():
+                if other in alive:
+                    joined[other] = joined.get(other, 0.0) + w
+            near[old] = {}
+        near.append(joined)
+        for other, w in joined.items():
+            near[other][new] = w
+            heapq.heappush(heap, tied(other, new))
+    rest = sorted(alive)
+    for v in rest[1:]:
+        join(rest[0], v, len(rows) + 2.0)
+        rest[0] = len(size) - 1
+    return np.asarray(rows, dtype=np.float64).reshape(-1, 4)
+
+
 def fit_graph_with_fissure(model_cls, adjacency, *, device: str = "auto", n_threads=None) -> Tuple[np.ndarray, int, np.ndarray, dict]:
     """Cluster a precomputed sparse/dense non-negative graph cleanly across connected components."""
     A_sym = validate_and_symmetrize_graph(adjacency)
@@ -102,8 +195,7 @@ def fit_graph_with_fissure(model_cls, adjacency, *, device: str = "auto", n_thre
     total_cand = 0
     comp_sizes = []
 
-    for c in range(n_cc):
-        idx = np.flatnonzero(cc_labels == c)
+    for idx in np.split(np.argsort(cc_labels, kind="stable"), np.cumsum(np.bincount(cc_labels))[:-1]):
         m = len(idx)
         comp_sizes.append(m)
         if m <= 2:
@@ -113,68 +205,16 @@ def fit_graph_with_fissure(model_cls, adjacency, *, device: str = "auto", n_thre
             continue
         A_sub = A_sym[idx][:, idx].tocsr()
         Phi = embed_connected_component(A_sub)
-        sub_model = model_cls(device=device, n_threads=n_threads).fit(Phi)
-        labels[idx] = sub_model.labels_.astype(np.int32) + next_cluster
-        next_cluster += int(sub_model.n_clusters_)
+        sub_model = model_cls(device=device, n_threads=n_threads)
+        sub_model._from_graph = True
+        sub_model.fit(Phi)
+        found = supported(A_sub, sub_model.labels_)
+        labels[idx] = found + next_cluster
+        next_cluster += int(found.max()) + 1
         total_cand += int(sub_model.stats_.get("n_candidates", sub_model.n_clusters_))
 
-    # Build a clean deterministic agglomerative linkage over the K discovered graph clusters
-    # using inter-cluster graph conductance/affinity (0 for disconnected components).
     K = next_cluster
-    if K <= 1:
-        linkage = np.empty((0, 4), dtype=np.float64)
-    else:
-        # Compute K x K symmetric inter-cluster weight matrix
-        ind = sparse.csr_matrix((np.ones(n, dtype=np.float64), (labels, np.arange(n))), shape=(K, n))
-        W_kk = (ind @ A_sym @ ind.T).toarray()
-        np.fill_diagonal(W_kk, 0.0)
-        sizes = np.bincount(labels, minlength=K).astype(np.float64)
-        # Pre-allocated O(K^2) vectorized linkage (instant even for K >= 600 isolated vertices).
-        total_nodes = 2 * K - 1
-        w_cur = np.zeros((total_nodes, total_nodes), dtype=np.float64)
-        w_cur[:K, :K] = W_kk
-        sz_arr = np.zeros(total_nodes, dtype=np.float64)
-        sz_arr[:K] = sizes
-        active = np.arange(K, dtype=np.int64)
-        rows = []
-        next_id = K
-        while active.size > 1:
-            sub_w = w_cur[np.ix_(active, active)]
-            if not np.any(sub_w > 0.0):
-                # All remaining active components have zero inter-edges: merge deterministically in O(K)!
-                u = int(active[0])
-                for idx_r in range(1, active.size):
-                    v = int(active[idx_r])
-                    dist = float(len(rows) + 2.0)
-                    if rows and dist < rows[-1][2]:
-                        dist = rows[-1][2]
-                    new_sz = float(sz_arr[u] + sz_arr[v])
-                    rows.append([float(u), float(v), dist, new_sz])
-                    sz_arr[next_id] = new_sz
-                    u = next_id
-                    next_id += 1
-                break
-            sub_sz = sz_arr[active]
-            denom = np.maximum(np.outer(sub_sz, sub_sz), 1.0)
-            aff_mat = np.triu(sub_w / denom, k=1)
-            flat_best = int(np.argmax(aff_mat))
-            ai, aj = divmod(flat_best, active.size)
-            best_aff = float(aff_mat[ai, aj])
-            u, v = int(active[ai]), int(active[aj])
-            dist = 1.0 / (1.0 + best_aff) if best_aff > 0.0 else float(len(rows) + 2.0)
-            if rows and dist < rows[-1][2]:
-                dist = rows[-1][2]
-            new_sz = float(sz_arr[u] + sz_arr[v])
-            rows.append([float(u), float(v), dist, new_sz])
-            merged = w_cur[u, :next_id] + w_cur[v, :next_id]
-            w_cur[next_id, :next_id] = merged
-            w_cur[:next_id, next_id] = merged
-            w_cur[next_id, next_id] = 0.0
-            sz_arr[next_id] = new_sz
-            keep = active[(active != u) & (active != v)]
-            active = np.append(keep, next_id)
-            next_id += 1
-        linkage = np.asarray(rows, dtype=np.float64)
+    linkage = _linkage(A_sym, labels, K)
 
     stats = {
         "n_observations": int(n),

@@ -33,21 +33,37 @@ def _ext():
     return ".dylib" if os.uname().sysname == "Darwin" else ".so"
 
 
-def _load():
-    names = ["libfissure"]
+def _apple_flag(name):
+    """Whether macOS reports that the processor has the feature."""
+    value, size = c_int(0), ctypes.c_size_t(ctypes.sizeof(c_int))
     try:
-        flags = set()
+        failed = ctypes.CDLL(None).sysctlbyname(f"hw.optional.{name}".encode(), byref(value), byref(size), None, ctypes.c_size_t(0))
+    except (AttributeError, OSError):
+        return False
+    return not failed and value.value != 0
+
+
+def _cpu_flags():
+    """The vector instructions of this processor, by their names on Linux."""
+    if sys.platform == "darwin":
+        names = {"avx2": "avx2_0", "avx512f": "avx512f", "avx512bw": "avx512bw", "avx512vl": "avx512vl", "avx512dq": "avx512dq", "avx512cd": "avx512cd", "fma": "fma", "bmi2": "bmi2"}
+        return {flag for flag, name in names.items() if _apple_flag(name)}
+    try:
         with open("/proc/cpuinfo") as f:
             for line in f:
                 if line.startswith("flags"):
-                    flags = set(line.split(":", 1)[1].split())
-                    break
-        if {"avx2", "fma", "bmi2"} <= flags:
-            names.insert(0, "libfissure_x86-64-v3")
-        if {"avx512f", "avx512bw", "avx512vl", "avx512dq", "avx512cd"} <= flags:
-            names.insert(0, "libfissure_x86-64-v4")
+                    return set(line.split(":", 1)[1].split())
     except OSError:
         pass
+    return set()
+
+
+def _load():
+    names, flags = ["libfissure"], _cpu_flags()
+    if {"avx2", "fma", "bmi2"} <= flags:
+        names.insert(0, "libfissure_x86-64-v3")
+    if {"avx512f", "avx512bw", "avx512vl", "avx512dq", "avx512cd"} <= flags:
+        names.insert(0, "libfissure_x86-64-v4")
     wanted = os.environ.get("FISSURE_LIBRARY")
     for path in ([Path(wanted)] if wanted else [_HERE / f"{n}{_ext()}" for n in names]):
         if path.exists():
@@ -189,15 +205,24 @@ def _check(status):
 
 
 def _convert(args):
+    """The arguments as the kernels take them. The caller's ``args`` keep every array alive during the call."""
+    out = []
     for a in args:
-        if a is None or isinstance(a, np.ndarray):
-            yield _at(a)
+        kind = type(a)
+        if kind is np.ndarray:
+            a = c_void_p(a.ctypes.data)
+        elif kind is int:
+            a = c_int64(a)
+        elif kind is float:
+            a = c_double(a)
+        elif isinstance(a, np.ndarray):
+            a = _at(a)
         elif isinstance(a, (int, np.integer)):
-            yield c_int64(int(a))
+            a = c_int64(int(a))
         elif isinstance(a, float):
-            yield c_double(a)
-        else:
-            yield a
+            a = c_double(a)
+        out.append(a)
+    return out
 
 
 class Source:
@@ -524,6 +549,8 @@ class Contacts:
         self._own(make(sites.ref, _at(spread), _at(count), _at(idx), c_int64(idx.shape[1]), c_int64(columns), _at(width),
                        _at(population), _at(inverse), _at(state), _at(saved), _at(tau), c_int(threads())), n, count, state, spread)
 
+    known = None  # ranked neighbours, and the row of each site there
+
     def _own(self, handle, n, count, state, spread):
         self._handle = handle
         if not handle:
@@ -556,6 +583,8 @@ class Contacts:
         handle = make(c_void_p(self._handle), c_int64(len(sites)), _at(sites), c_double(scale), c_int(threads()))
         spread = None if self.spread is None else self.spread[sites] * scale
         part._own(handle, len(sites), self.count[sites], np.unique(self.state[sites], return_inverse=True)[1], spread)
+        if self.known is not None:
+            part.known = self.known[0], self.known[1][sites]
         return part
 
     def components(self):
@@ -693,15 +722,15 @@ class GroupedIndex:
         self._K = int(K)
         fn = _lib.fissure_grouped_create
         fn.restype = c_void_p
-        args = list(_convert((
+        given = (  # held until the kernel has copied them
             byref(ref._c), np.ascontiguousarray(labels, dtype=np.int32), int(K),
             np.ascontiguousarray(counts_ref, dtype=np.float64),
             np.ascontiguousarray(rho_in, dtype=np.float64),
             np.ascontiguousarray(seff_in, dtype=np.float64),
             np.ascontiguousarray(ref_e, dtype=np.float64),
             np.ascontiguousarray(c_g, dtype=np.float64),
-        )))
-        self._handle = fn(*args, c_int(threads()))
+        )
+        self._handle = fn(*_convert(given), c_int(threads()))
         if not self._handle:
             raise RuntimeError("fissure_grouped_create failed.")
 

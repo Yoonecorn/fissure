@@ -543,6 +543,87 @@ inline void unimodal_pairs(
     }
   }
 
+  // Projections of all rows on the rays of several blocks at a time. Every sum runs over
+  // the same numbers in the same order as for one block alone.
+  constexpr i64 kRmsBand = 1024;
+  auto together = [&](const std::vector<i32>& some, std::vector<double>& bump, std::vector<double>& gap2, std::vector<double>& within) {
+    constexpr i64 kLanes = 16;
+    const i64 lanes = std::min<i64>({kLanes, static_cast<i64>(some.size()), std::max<i64>(1, mem_cap / n)});
+    std::vector<ProjMark> pm(static_cast<std::size_t>(lanes) * static_cast<std::size_t>(n));
+    std::vector<double> ray(static_cast<std::size_t>(lanes) * sd), sum_dev2(static_cast<std::size_t>(lanes));
+    std::vector<i32> lane_of(nb, -1);
+    std::vector<i32> now;
+    for (std::size_t next = 0; next < some.size();) {
+      now.clear();
+      while (next < some.size() && static_cast<i64>(now.size()) < lanes) {
+        const i32 b = some[next++];
+        const double* mb = mu.data() + static_cast<std::size_t>(b) * sd;
+        double n2 = 0.0;
+        for (i64 h = 0; h < d; ++h) {
+          const double v = mb[h] - mu_all[static_cast<std::size_t>(h)];
+          ray[static_cast<std::size_t>(h * lanes) + now.size()] = v;
+          n2 += v * v;
+        }
+        const double nrm = std::sqrt(n2);
+        if (!(nrm > 1e-12)) {
+          gap2[static_cast<std::size_t>(b)] = 0.0;
+          bump[static_cast<std::size_t>(b)] = -1.0;
+          continue;
+        }
+        gap2[static_cast<std::size_t>(b)] = n2;
+        const double inv_nrm = 1.0 / nrm;
+        for (i64 h = 0; h < d; ++h) ray[static_cast<std::size_t>(h * lanes) + now.size()] *= inv_nrm;
+        lane_of[static_cast<std::size_t>(b)] = static_cast<i32>(now.size());
+        now.push_back(b);
+      }
+      const i64 m = static_cast<i64>(now.size());
+      if (!m) break;
+      std::fill(sum_dev2.begin(), sum_dev2.end(), 0.0);
+      visit_windows(s, store, retire_mapped, [&](const Source& win, i64 first) {
+        const i64 n_bands = (win.n + kRmsBand - 1) / kRmsBand;
+        std::vector<double> band_d2(static_cast<std::size_t>(n_bands * lanes), 0.0);
+        parallel_for(n_bands, 1, threads, [&](i64 b0, i64 b1, int) {
+          std::vector<double> row(sd), dot(static_cast<std::size_t>(lanes));
+          for (i64 band = b0; band < b1; ++band) {
+            double* acc = band_d2.data() + band * lanes;
+            for (i64 i = band * kRmsBand; i < std::min(win.n, (band + 1) * kRmsBand); ++i) {
+              load_normalized(win, i, row.data());
+              std::fill(dot.begin(), dot.end(), 0.0);
+              for (i64 h = 0; h < d; ++h) {
+                const double v = row[static_cast<std::size_t>(h)];
+                const double* u = ray.data() + h * lanes;
+                for (i64 l = 0; l < m; ++l) dot[static_cast<std::size_t>(l)] += v * u[l];
+              }
+              const i32 b = blk_of_site[owner_at(first + i)];
+              const i32 own = b >= 0 && b < n_blocks ? lane_of[static_cast<std::size_t>(b)] : -1;
+              if (own >= 0) {
+                const double* mb = mu.data() + static_cast<std::size_t>(b) * sd;
+                double sum = acc[own];
+                for (i64 h = 0; h < d; ++h) {
+                  const double diff = row[static_cast<std::size_t>(h)] - mb[h];
+                  sum += diff * diff;
+                }
+                acc[own] = sum;
+              }
+              for (i64 l = 0; l < m; ++l) {
+                pm[static_cast<std::size_t>(l * n + first + i)] = {dot[static_cast<std::size_t>(l)], static_cast<u8>(l == own ? 1 : 0)};
+              }
+            }
+          }
+        });
+        for (i64 band = 0; band < n_bands; ++band) {
+          for (i64 l = 0; l < m; ++l) sum_dev2[static_cast<std::size_t>(l)] += band_d2[static_cast<std::size_t>(band * lanes + l)];
+        }
+      });
+      Pool::instance().run(m, threads, [&](i64 l, int) {
+        const std::size_t b = static_cast<std::size_t>(now[static_cast<std::size_t>(l)]);
+        within[b] = sum_dev2[static_cast<std::size_t>(l)] / static_cast<double>(cnt[b]);
+        bump[b] = grenander_lcm_bump_marked(pm.data() + l * n, n, 1);
+      });
+      for (i32 b : now) lane_of[static_cast<std::size_t>(b)] = -1;
+    }
+  };
+
   std::vector<u8> needed(nb, 0);
   for (i64 p = 0; p < n_pairs; ++p) {
     if (pair_a[p] >= 0 && pair_a[p] < n_blocks) needed[static_cast<std::size_t>(pair_a[p])] = 1;
@@ -561,7 +642,10 @@ inline void unimodal_pairs(
   std::vector<ProjMark> pm_buf;
   if (n <= mem_cap) pm_buf.resize(static_cast<std::size_t>(n));
   std::vector<double> u_vec(sd);
-  constexpr i64 kRmsBand = 1024;
+  if (n <= mem_cap) {
+    together(ray_blocks, ray_bump, ray_d2, rms2);
+    ray_blocks.clear();
+  }
 
   for (i32 b : ray_blocks) {
     const double* mb = mu.data() + static_cast<std::size_t>(b) * sd;
@@ -582,78 +666,43 @@ inline void unimodal_pairs(
     for (i64 h = 0; h < d; ++h) u_vec[static_cast<std::size_t>(h)] *= inv_nrm;
 
     double sum_dev2 = 0.0;
-    if (n <= mem_cap) {
-      visit_windows(s, store, retire_mapped, [&](const Source& win, i64 first) {
-        const i64 n_bands = (win.n + kRmsBand - 1) / kRmsBand;
-        std::vector<double> band_d2(static_cast<std::size_t>(n_bands), 0.0);
-        parallel_for(n_bands, 1, threads, [&](i64 b0, i64 b1, int) {
+    ExternalProjSort ext(mem_cap);
+    std::vector<double> tile_dots(static_cast<std::size_t>(kExtTile));
+    std::vector<double> tile_dev2(static_cast<std::size_t>(kExtTile));
+    visit_windows(s, store, retire_mapped, [&](const Source& win, i64 first) {
+      for (i64 t0 = 0; t0 < win.n; t0 += kExtTile) {
+        const i64 tn = std::min(kExtTile, win.n - t0);
+        parallel_for(tn, chunk, threads, [&](i64 a, i64 e, int) {
           std::vector<double> row(sd);
-          for (i64 bi_band = b0; bi_band < b1; ++bi_band) {
-            const i64 r0 = bi_band * kRmsBand;
-            const i64 r1 = std::min(win.n, r0 + kRmsBand);
-            double acc = 0.0;
-            for (i64 i = r0; i < r1; ++i) {
-              load_normalized(win, i, row.data());
-              const bool is_b = (blk_of_site[owner_at(first + i)] == b);
-              double dot = 0.0;
-              if (is_b) {
-                for (i64 h = 0; h < d; ++h) {
-                  const double rv = row[static_cast<std::size_t>(h)];
-                  dot += rv * u_vec[static_cast<std::size_t>(h)];
-                  const double diff = rv - mb[static_cast<std::size_t>(h)];
-                  acc += diff * diff;
-                }
-              } else {
-                for (i64 h = 0; h < d; ++h) dot += row[static_cast<std::size_t>(h)] * u_vec[static_cast<std::size_t>(h)];
+          for (i64 r = a; r < e; ++r) {
+            load_normalized(win, t0 + r, row.data());
+            const bool is_b = (blk_of_site[owner_at(first + t0 + r)] == b);
+            double dot = 0.0;
+            double d2v = 0.0;
+            if (is_b) {
+              for (i64 h = 0; h < d; ++h) {
+                const double rv = row[static_cast<std::size_t>(h)];
+                dot += rv * u_vec[static_cast<std::size_t>(h)];
+                const double diff = rv - mb[static_cast<std::size_t>(h)];
+                d2v += diff * diff;
               }
-              pm_buf[static_cast<std::size_t>(first + i)] = {dot, static_cast<u8>(is_b ? 1 : 0)};
+            } else {
+              for (i64 h = 0; h < d; ++h) dot += row[static_cast<std::size_t>(h)] * u_vec[static_cast<std::size_t>(h)];
             }
-            band_d2[static_cast<std::size_t>(bi_band)] = acc;
+            tile_dots[static_cast<std::size_t>(r)] = dot;
+            tile_dev2[static_cast<std::size_t>(r)] = d2v;
           }
         });
-        for (i64 bi_band = 0; bi_band < n_bands; ++bi_band) sum_dev2 += band_d2[static_cast<std::size_t>(bi_band)];
-      });
-      rms2[static_cast<std::size_t>(b)] = sum_dev2 / static_cast<double>(cnt[static_cast<std::size_t>(b)]);
-      ray_bump[static_cast<std::size_t>(b)] = grenander_lcm_bump_marked(pm_buf.data(), n, 1);
-    } else {
-      ExternalProjSort ext(mem_cap);
-      std::vector<double> tile_dots(static_cast<std::size_t>(kExtTile));
-      std::vector<double> tile_dev2(static_cast<std::size_t>(kExtTile));
-      visit_windows(s, store, retire_mapped, [&](const Source& win, i64 first) {
-        for (i64 t0 = 0; t0 < win.n; t0 += kExtTile) {
-          const i64 tn = std::min(kExtTile, win.n - t0);
-          parallel_for(tn, chunk, threads, [&](i64 a, i64 e, int) {
-            std::vector<double> row(sd);
-            for (i64 r = a; r < e; ++r) {
-              load_normalized(win, t0 + r, row.data());
-              const bool is_b = (blk_of_site[owner_at(first + t0 + r)] == b);
-              double dot = 0.0;
-              double d2v = 0.0;
-              if (is_b) {
-                for (i64 h = 0; h < d; ++h) {
-                  const double rv = row[static_cast<std::size_t>(h)];
-                  dot += rv * u_vec[static_cast<std::size_t>(h)];
-                  const double diff = rv - mb[static_cast<std::size_t>(h)];
-                  d2v += diff * diff;
-                }
-              } else {
-                for (i64 h = 0; h < d; ++h) dot += row[static_cast<std::size_t>(h)] * u_vec[static_cast<std::size_t>(h)];
-              }
-              tile_dots[static_cast<std::size_t>(r)] = dot;
-              tile_dev2[static_cast<std::size_t>(r)] = d2v;
-            }
-          });
-          for (i64 r = 0; r < tn; ++r) {
-            const bool is_b = (blk_of_site[owner_at(first + t0 + r)] == b);
-            if (is_b) sum_dev2 += tile_dev2[static_cast<std::size_t>(r)];
-            ext.push(tile_dots[static_cast<std::size_t>(r)], static_cast<u8>(is_b ? 1 : 0));
-          }
+        for (i64 r = 0; r < tn; ++r) {
+          const bool is_b = (blk_of_site[owner_at(first + t0 + r)] == b);
+          if (is_b) sum_dev2 += tile_dev2[static_cast<std::size_t>(r)];
+          ext.push(tile_dots[static_cast<std::size_t>(r)], static_cast<u8>(is_b ? 1 : 0));
         }
-      });
-      rms2[static_cast<std::size_t>(b)] = sum_dev2 / static_cast<double>(cnt[static_cast<std::size_t>(b)]);
-      ext.finish();
-      ray_bump[static_cast<std::size_t>(b)] = ext.grenander_bump(1.0, 1);
-    }
+      }
+    });
+    rms2[static_cast<std::size_t>(b)] = sum_dev2 / static_cast<double>(cnt[static_cast<std::size_t>(b)]);
+    ext.finish();
+    ray_bump[static_cast<std::size_t>(b)] = ext.grenander_bump(1.0, 1);
   }
 
   // Count incident unimodal spokes per block in the stalled forest.
@@ -793,18 +842,19 @@ inline void unimodal_pairs(
         }
       });
       bool is_tail = false;
-      if (nh >= 2 && ns >= 3 && sh2 > 0.0 && ss2 > 0.0) {
+      if (nh >= 2 && ns >= 1 && sh2 > 0.0 && (ns < 3 || ss2 > 0.0)) {
         const double va = sh2 / static_cast<double>(nh);
         const double vb = ss2 / static_cast<double>(ns);
         const double kh4 = sh4 / static_cast<double>(nh);
         const i64 n_out_hub = std::max<i64>(0, n - cnt[static_cast<std::size_t>(bi)] - cnt[static_cast<std::size_t>(bj)]);
         const bool multi_spoke = deg_uni[static_cast<std::size_t>(b_hub)] >= 2;
-        const bool spoke_skew_ok = (ss3 > 0.0) && (vb > va);
+        // The shape of one or two rows says nothing: they have no skewness, and their spread is one number.
+        const bool outward = ns < 3 || (ss3 > 0.0 && vb > va);
         bool subexp_tail = false;
         // Exact Exp(1) subexponential boundary (gamma1 > 2, beta2 > 9) + Pearson (1916) two-point excess:
         // Appending a genuine subexponential outer tail increases (beta2 - gamma1^2), whereas a compact
         // separate cluster pushes the joint marginal toward a two-point Bernoulli mixture (beta2 - gamma1^2 -> 1).
-        if ((nh > n_out_hub) && (ss3 > 0.0) && (vb > va) && (sh3 > 0.0)) {
+        if ((nh > n_out_hub) && outward && (sh3 > 0.0)) {
           const double sh3_r = (sh3 / static_cast<double>(nh)) / std::pow(va, 1.5);
           const double kh4_r = kh4 / (va * va);
           if (sh3_r > 2.0 && kh4_r > 9.0) {
@@ -828,7 +878,7 @@ inline void unimodal_pairs(
             }
           }
         }
-        is_tail = (spoke_skew_ok && multi_spoke) || subexp_tail;
+        is_tail = (ns >= 3 && outward && multi_spoke) || subexp_tail;
         leptokurtic_majority_hub = subexp_tail;
       }
       if (!is_tail) {

@@ -174,31 +174,46 @@ struct Arrangement {
           // Low-D exact path (d <= 128 -> B and Q are <= 128 KB each!): zero slab buffers, minimal RAM under parallel _settle!
           const std::size_t dd = sd * sd;
           std::vector<double> mat_b(dd, 0.0), mat_q(dd, 0.0);
-          std::vector<double> vel(sd);
-          for (i64 t = 0; t < n; ++t) {
-            const double dt = deg[static_cast<std::size_t>(t)];
-            if (!(dt > 0.0)) continue;
-            const double v_t = v[t];
-            const double* xt = xc.data() + static_cast<std::size_t>(t) * sd;
-            std::fill(vel.begin(), vel.end(), 0.0);
-            for (i64 p = ptr[t]; p < ptr[t + 1]; ++p) {
-              const i64 u = col[p];
-              const double wtu = energy[p] * (0.5 * (v_t + v[u]));
-              const double* xu = xc.data() + static_cast<std::size_t>(u) * sd;
-              for (i64 h = 0; h < dim; ++h) vel[static_cast<std::size_t>(h)] += wtu * xu[h];
-            }
-            const double inv_dt = 1.0 / dt, w_t = wt[static_cast<std::size_t>(t)];
-            for (i64 h = 0; h < dim; ++h) vel[static_cast<std::size_t>(h)] = xt[h] - vel[static_cast<std::size_t>(h)] * inv_dt;
-            for (i64 i = 0; i < dim; ++i) {
-              const double wxi = w_t * xt[i], wvi = w_t * vel[static_cast<std::size_t>(i)];
-              double* bi = mat_b.data() + static_cast<std::size_t>(i) * sd;
-              double* qi = mat_q.data() + static_cast<std::size_t>(i) * sd;
-              for (i64 j = 0; j < dim; ++j) {
-                const double vj = vel[static_cast<std::size_t>(j)];
-                bi[static_cast<std::size_t>(j)] += wxi * vj;
-                qi[static_cast<std::size_t>(j)] += wvi * vj;
+          // Every entry is one sum over the sites in ascending order, a tile of sites at a time;
+          // the threads share the velocities of a tile, then the rows of both matrices.
+          constexpr i64 kTile = 1024;
+          std::vector<double> vel(static_cast<std::size_t>(std::min(n, kTile)) * sd);
+          const i64 share = std::max<i64>(1, (dim + 4 * threads - 1) / (4 * threads));
+          for (i64 first = 0; first < n; first += kTile) {
+            const i64 last = std::min(n, first + kTile);
+            parallel_for(last - first, 64, threads, [&](i64 a, i64 b, int) {
+              for (i64 t = first + a; t < first + b; ++t) {
+                const double dt = deg[static_cast<std::size_t>(t)];
+                if (!(dt > 0.0)) continue;
+                const double* xt = xc.data() + static_cast<std::size_t>(t) * sd;
+                double* to = vel.data() + static_cast<std::size_t>(t - first) * sd;
+                std::fill_n(to, sd, 0.0);
+                for (i64 p = ptr[t]; p < ptr[t + 1]; ++p) {
+                  const double wtu = energy[p] * (0.5 * (v[t] + v[col[p]]));
+                  const double* xu = xc.data() + static_cast<std::size_t>(col[p]) * sd;
+                  for (i64 h = 0; h < dim; ++h) to[h] += wtu * xu[h];
+                }
+                const double inv_dt = 1.0 / dt;
+                for (i64 h = 0; h < dim; ++h) to[h] = xt[h] - to[h] * inv_dt;
               }
-            }
+            });
+            parallel_for(dim, share, threads, [&](i64 lo, i64 hi, int) {
+              for (i64 t = first; t < last; ++t) {
+                if (!(deg[static_cast<std::size_t>(t)] > 0.0)) continue;
+                const double w_t = wt[static_cast<std::size_t>(t)];
+                const double* xt = xc.data() + static_cast<std::size_t>(t) * sd;
+                const double* vt = vel.data() + static_cast<std::size_t>(t - first) * sd;
+                for (i64 i = lo; i < hi; ++i) {
+                  const double wxi = w_t * xt[i], wvi = w_t * vt[i];
+                  double* bi = mat_b.data() + static_cast<std::size_t>(i) * sd;
+                  double* qi = mat_q.data() + static_cast<std::size_t>(i) * sd;
+                  for (i64 j = 0; j < dim; ++j) {
+                    bi[j] += wxi * vt[j];
+                    qi[j] += wvi * vt[j];
+                  }
+                }
+              }
+            });
           }
           for (i64 i = 0; i < dim; ++i) {
             for (i64 j = i + 1; j < dim; ++j) {
