@@ -1444,7 +1444,7 @@ def test_parallel_pool_abort_kills_busy_workers_without_hang(monkeypatch):
                 continue
             try:
                 state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-            except FileNotFoundError:  # no such file system, or gone since
+            except (FileNotFoundError, ProcessLookupError):  # no such file system, or gone since
                 state = "?" if not Path("/proc/self/stat").exists() else "Z"
             if state != "Z":
                 out.append(pid)

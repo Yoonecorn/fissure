@@ -17,6 +17,7 @@ from ._pbx import (
     read_pbx,
     read_pbx_identity,
     align_pbx_counts_raw,
+    in_gene_order,
     transform_pbx_counts_pca,
 )
 from ._provenance import build_provenance
@@ -828,6 +829,8 @@ def predict(
 
     An AnnData reference fixes the query matrix and component count unless
     ``use_rep`` explicitly selects a different matrix in the same coordinates.
+    A reference fitted on raw counts places the raw counts of the new cells,
+    whatever components of their own these already have.
 
     Writes predicted labels to ``adata_new.obs[key_added]``, confidence (max normalized affinity) to
     ``adata_new.obs[f'{key_added}_confidence']``, and OOD novelty score to
@@ -835,7 +838,12 @@ def predict(
     """
     from_pbx = is_pbx_source(adata_new)
     q_file_id, q_shared_id = read_pbx_identity(adata_new) if from_pbx else ("", "")
-    target = read_pbx(adata_new, as_anndata=True, load_counts=True) if from_pbx else (adata_new.copy() if copy else adata_new)
+    if from_pbx:
+        target = read_pbx(adata_new, as_anndata=True, load_counts=True)
+    elif copy:
+        target = adata_new.to_memory() if getattr(adata_new, "isbacked", False) else adata_new.copy()
+    else:
+        target = adata_new
     if not from_pbx and isinstance(getattr(target, "uns", None), dict):
         q_pbx = target.uns.get("pbx")
         if isinstance(q_pbx, dict) and q_pbx.get("file_id"):
@@ -854,7 +862,13 @@ def predict(
             raise ValueError("Reference was fitted on PBX 'latent' coordinates, but query has no 'X_latent' representation.")
         check_pbx_latent_compatibility(q_file_id, q_shared_id, ref_pbx)
         X_new = _extract_matrix(target, source)
-    elif ref_pbx is not None and use_rep is None and (from_pbx or str(ref_pbx.get("rep", "")) == "counts_pca" and source.get("use_rep") not in target.obsm):
+    elif ref_pbx is not None and use_rep is None and (
+        from_pbx
+        or str(ref_pbx.get("rep", "")) == "counts_raw"
+        or str(ref_pbx.get("rep", "")) == "counts_pca"
+        # Components that the query made from its own counts have the same name but other axes.
+        and (source.get("use_rep") not in target.obsm or target.X is not None and _is_count_table(target.X))
+    ):
         rrep = str(ref_pbx.get("rep", ""))
         if rrep == "latent":
             if "X_latent" not in target.obsm:
@@ -865,7 +879,9 @@ def predict(
             g_names = list(target.var["gene_name"].astype(str)) if "gene_name" in target.var else [str(v) for v in target.var_names]
             g_ids = [str(v) for v in target.var_names]
             X_new = transform_pbx_counts_pca(target.X, g_names, g_ids, ref_pbx, query_file_id=q_file_id)
-            target.obsm["X_counts_pca" if source.get("use_rep") == "X_counts_pca" else "X_pca"] = X_new
+            name = "X_counts_pca" if source.get("use_rep") == "X_counts_pca" else "X_pca"
+            if name not in target.obsm:
+                target.obsm[name] = X_new
         elif rrep == "counts_raw":
             g_names = list(target.var["gene_name"].astype(str)) if "gene_name" in target.var else [str(v) for v in target.var_names]
             g_ids = [str(v) for v in target.var_names]
@@ -874,6 +890,8 @@ def predict(
             X_new = _extract_matrix(target, source)
     else:
         X_new = _extract_matrix(target, source)
+        if not isinstance(ref, Fissure) and use_rep is None and ("layer" in source or source.get("use_rep") == "X"):
+            X_new = in_gene_order(X_new, target.var_names, ref.var_names)
     pred, conf, novelty, n_cats = model._transfer_cut(X_new, n_clusters)
     target.obs[key_added] = _categorical(pred, n_cats)
     target.obs[f"{key_added}_confidence"] = conf.astype(np.float32)

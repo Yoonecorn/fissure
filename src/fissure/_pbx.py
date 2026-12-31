@@ -758,6 +758,22 @@ def _is_backed_matrix(mat: Any) -> bool:
     return not isinstance(mat, np.ndarray) and not sparse.issparse(mat)
 
 
+def _stored_by(mat: Any) -> Optional[str]:
+    """How a table that AnnData keeps on disk is stored: ``csr``, ``csc`` or, where it is not sparse, None."""
+    return getattr(mat, "format", None) or getattr(mat, "format_str", None)  # the second name is that of anndata 0.10
+
+
+def rows_of(mat: Any) -> Any:
+    """``mat`` as a table that gives up a few rows at a time; one that AnnData keeps on disk stays there."""
+    if hasattr(mat, "tocsr"):
+        return mat.tocsr()
+    stored = _stored_by(mat)
+    if stored == "csc":  # rows are scattered over the whole file
+        return mat[:].tocsr()
+    dense = hasattr(mat, "chunks") and isinstance(getattr(mat, "dtype", None), np.dtype)
+    return mat if stored == "csr" or dense else np.asarray(mat)
+
+
 def fit_streamed_counts_pca(
     X_like: Any,
     gene_names: Sequence[str],
@@ -1113,6 +1129,17 @@ def _align_pbx_columns(
     )
 
 
+def in_gene_order(mat: Any, ids: Sequence[str], ref_ids: Sequence[str]) -> Any:
+    """The columns of ``mat`` in the order of ``ref_ids``; as they are, unless the names single out every one of them."""
+    ids, ref_ids = [str(g) for g in ids], [str(g) for g in ref_ids]
+    at = {g: i for i, g in enumerate(ids)}
+    if ids == ref_ids or len(at) < len(ids) or len(set(ref_ids)) < len(ref_ids) or not set(ref_ids) <= set(at):
+        return mat
+    mat = mat[:] if _is_backed_matrix(mat) and not hasattr(mat, "iloc") else mat
+    cols = [at[g] for g in ref_ids]
+    return mat.iloc[:, cols] if hasattr(mat, "iloc") else mat[:, cols]
+
+
 def align_pbx_counts_raw(
     C: Any,
     gene_names: Sequence[str],
@@ -1124,6 +1151,8 @@ def align_pbx_counts_raw(
     """Align low-dimensional raw counts to reference gene order and apply saved NaN imputation."""
     from scipy import sparse
 
+    if _is_backed_matrix(C):
+        C = C[:]
     csr = C.tocsr().copy() if sparse.issparse(C) else sparse.csr_matrix(np.asarray(C, dtype=np.float32))
     csr = csr.astype(np.float32, copy=False)
     q_names = [str(g) for g in gene_names]
@@ -1182,6 +1211,12 @@ def transform_pbx_counts_pca(
     """Align query counts by gene_ids/gene_names (exact indices on same-file) and project into reference PCA space."""
     from scipy import sparse
 
+    if _is_backed_matrix(C):  # every cell is placed on its own, so a few thousand at a time do
+        if _stored_by(C) == "csc":
+            C = C[:]
+        else:
+            slabs = (C[a : a + 4096] for a in range(0, max(1, C.shape[0]), 4096))
+            return np.concatenate([transform_pbx_counts_pca(C_s, gene_names, gene_ids, pbx_ref, query_file_id=query_file_id) for C_s in slabs])
     csr = C.tocsr().copy() if sparse.issparse(C) else sparse.csr_matrix(np.asarray(C, dtype=np.float32))
     csr = csr.astype(np.float32, copy=False)
     n_cells, n_genes = csr.shape

@@ -30,7 +30,7 @@ from . import _view
 from pathlib import Path
 from ._graph_embed import fit_graph_with_fissure
 from ._io import load_model, save_model
-from ._pbx import is_pbx_source, load_pbx_matrix, load_pbx_matrix_with_ref
+from ._pbx import is_pbx_source, load_pbx_matrix, load_pbx_matrix_with_ref, rows_of
 from ._parts import Part, assemble, doubled, elsewhere, keep_all, level, moved, name, names, places, within
 from ._propose import contract, propose, refine
 from ._stats import _Blocks, _SeenPy, coarsen
@@ -2443,9 +2443,9 @@ class Fissure:
             raise RuntimeError("Fissure instance is not fitted yet.")
         if is_pbx_source(X_new):
             X_new = load_pbx_matrix(X_new, pbx_ref=getattr(self, '_pbx_ref', None))
-        array = X_new.tocsr() if sparse.issparse(X_new) else np.asarray(X_new)
+        array = rows_of(X_new)
         d = self._X_ref.shape[1]
-        if array.ndim != 2 or array.shape[1] != d:
+        if len(array.shape) != 2 or array.shape[1] != d:
             raise ValueError(f"X_new must have shape (Nq, {d}), got {array.shape}.")
         n = array.shape[0]
         width_out = fine_n_classes if fine_n_classes is not None else (self.n_clusters_ if n_classes is None else n_classes)

@@ -11,41 +11,109 @@ from typing import Any, Optional, Sequence
 import numpy as np
 
 from . import Fissure, __version__
-from ._pbx import _PBX_PCA_DIM_THRESHOLD, PbxReader, fit_pbx_counts_pca, fit_streamed_counts_pca, is_pbx_source, load_pbx_matrix_with_ref
+from ._pbx import (
+    _PBX_PCA_DIM_THRESHOLD,
+    PbxReader,
+    align_pbx_counts_raw,
+    check_pbx_latent_compatibility,
+    fit_pbx_counts_pca,
+    in_gene_order,
+    is_pbx_source,
+    load_pbx_matrix_with_ref,
+    transform_pbx_counts_pca,
+)
+from ._provenance import _row_hash_matrix
 
 _AUTO_REPS = ("X_ventris", "X_scVI", "X_pca_harmony", "X_meniscus", "X_integrated", "X_pca")
 _STREAM_CHUNK = 65536
 
 
-def _select_anndata_matrix(adata: Any, rep: str):
+def _gene_keys(adata: Any) -> tuple[list[str], list[str]]:
+    """Names and ids of the genes."""
+    ids = [str(v) for v in adata.var_names]
+    return (list(adata.var["gene_name"].astype(str)) if "gene_name" in adata.var else ids), ids
+
+
+def _unnamed(ids: list[str]) -> bool:
+    """Whether the genes have only the numbers that AnnData gives them."""
+    return ids == [str(i) for i in range(len(ids))]
+
+
+def _placed(adata: Any, spec: dict[str, Any]):
+    """The cells of ``adata`` in the coordinates of the reference that ``spec`` describes."""
+    origin = adata.uns.get("pbx") if "pbx" in adata.uns else None
+    origin = origin if isinstance(origin, dict) else {}
+    file_id = str(origin.get("file_id", ""))
+    if spec["rep"] == "latent":
+        if "X_latent" not in adata.obsm:
+            raise ValueError("Reference was fitted on PBX 'latent' coordinates, but query has no 'X_latent' representation.")
+        check_pbx_latent_compatibility(file_id, str(origin.get("shared_latent_id", "")), spec)
+        return adata.obsm["X_latent"]
+    if "file_id" not in spec:  # a table of an AnnData file, of whatever values
+        ids = _gene_keys(adata)[1]
+        lacks = len(set(spec["gene_ids"]) - set(ids))
+        if lacks and not (_unnamed(ids) and len(ids) == len(spec["gene_ids"])):
+            raise ValueError(f"The query lacks {lacks} of the {len(spec['gene_ids'])} genes of the reference.")
+        return in_gene_order(adata.X, ids, spec["gene_ids"])
+    place = transform_pbx_counts_pca if spec["rep"] == "counts_pca" else align_pbx_counts_raw
+    return place(adata.X, *_gene_keys(adata), spec, query_file_id=file_id)
+
+
+def _fitted_spec(adata: Any, name: str) -> Optional[dict[str, Any]]:
+    """What an earlier fit of ``name`` saved to place other cells, if ``name`` still holds what was fitted.
+
+    Another tool may have written other components under the same name since.
+    """
+    from .tl import _is_count_table
+
+    for fit in adata.uns.values():
+        spec = fit.get("pbx_ref") if isinstance(fit, dict) else None
+        if not isinstance(spec, dict) or str(fit.get("params", {}).get("use_rep", "")) != name:
+            continue
+        if spec["rep"] == "latent" or spec["rep"] == "counts_raw" and list(spec["gene_ids"]) == _gene_keys(adata)[1]:
+            return spec
+        if spec["rep"] != "counts_pca":
+            continue
+        held = np.asarray(adata.obsm[name])
+        if _row_hash_matrix(held)[1] == str(fit.get("provenance", {}).get("input_sha256", "")):
+            return spec
+        # Some of the cells that were fitted: their counts tell.
+        if held.shape[1] == int(spec["n_features"]) and len(held) and adata.X is not None and _is_count_table(adata.X):
+            again = transform_pbx_counts_pca(adata.X[:64], *_gene_keys(adata), spec)
+            if np.allclose(again, held[:64], rtol=0.0, atol=1e-3 * float(np.abs(held[:64]).max())):
+                return spec
+    names, ids = _gene_keys(adata)
+    if name == "X" and not _unnamed(ids):
+        return {"rep": "counts_raw", "gene_names": np.asarray(names, dtype=str), "gene_ids": np.asarray(ids, dtype=str), "n_features": len(ids)}
+    return None
+
+
+def _select_anndata_matrix(adata: Any, rep: str, spec: Optional[dict[str, Any]] = None):
+    """The matrix to cluster and, where it was made from counts, what it takes to place other cells among them.
+
+    ``spec`` is that of a reference: the cells are then placed among its cells.
+    """
+    if spec is not None:
+        return _placed(adata, spec), spec
     if rep == "auto":
         for cand in _AUTO_REPS:
             if cand in adata.obsm:
-                return adata.obsm[cand]
+                return adata.obsm[cand], _fitted_spec(adata, cand)
         if "X_latent" in adata.obsm and ("pbx" in adata.uns or "panbiota" in adata.uns):
-            return adata.obsm["X_latent"]
-        if adata.n_vars > _PBX_PCA_DIM_THRESHOLD and adata.n_obs > 2:
-            g_names = [str(v) for v in adata.var_names]
-            Z_pca, _ = fit_pbx_counts_pca(adata.X, g_names, g_names)
-            return Z_pca
-        return adata.X
-    if rep == "counts":
-        if adata.n_vars > _PBX_PCA_DIM_THRESHOLD and adata.n_obs > 2:
-            g_names = [str(v) for v in adata.var_names]
-            Z_pca, _ = fit_pbx_counts_pca(adata.X, g_names, g_names)
-            return Z_pca
-        return adata.X
-    if rep == "X":
-        return adata.X
+            return adata.obsm["X_latent"], _fitted_spec(adata, "X_latent")
+    if rep in ("auto", "counts") and adata.n_vars > _PBX_PCA_DIM_THRESHOLD and adata.n_obs > 2:
+        return fit_pbx_counts_pca(adata.X, *_gene_keys(adata))
+    if rep in ("auto", "counts", "X"):
+        return adata.X, _fitted_spec(adata, "X")
     if rep in adata.obsm:
-        return adata.obsm[rep]
+        return adata.obsm[rep], _fitted_spec(adata, rep)
     raise KeyError(f"Representation {rep!r} not found in AnnData.")
 
 
 def _load_cli_input(
     source: str, *, rep: str = "auto", pbx_ref: Optional[dict[str, Any]] = None
 ) -> tuple[Any, Optional[list[str]], Optional[dict[str, Any]], Any]:
-    """Load matrix, optional cell barcodes, optional `.pbx` spec, and optional AnnData handle."""
+    """Load matrix, optional cell barcodes, optional spec of components made from counts, and optional AnnData handle."""
     if is_pbx_source(source):
         with PbxReader(source) as reader:
             X, spec = load_pbx_matrix_with_ref(reader, rep=rep, pbx_ref=pbx_ref)
@@ -74,7 +142,7 @@ def _load_cli_input(
         large_backed = (int(adata_bk.n_obs) * int(adata_bk.n_vars)) > 20_000_000
         if large_backed:
             try:
-                X_sel = _select_anndata_matrix(adata_bk, rep)
+                X_sel, spec = _select_anndata_matrix(adata_bk, rep, pbx_ref)
                 if isinstance(X_sel, np.ndarray):
                     X = X_sel
                 elif hasattr(X_sel, "shape") and hasattr(X_sel, "__getitem__"):
@@ -86,11 +154,11 @@ def _load_cli_input(
             finally:
                 adata_bk.file.close()
             # Pass source path sentinel so `-o out.h5ad` preserves X, layers, uns, obsp in O(1) RAM!
-            return X, barcodes, None, ("__backed_h5ad__", str(source))
-        adata = adata_bk.to_memory()
+            return X, barcodes, spec, ("__backed_h5ad__", str(source))
         adata_bk.file.close()
-        X = _select_anndata_matrix(adata, rep)
-        return X, barcodes, None, adata
+        adata = ad.read_h5ad(source)  # not to_memory(), which needs an X: a fit of cells on disk is saved without one
+        X, spec = _select_anndata_matrix(adata, rep, pbx_ref)
+        return X, barcodes, spec, adata
     raise ValueError(f"Unsupported input format for {source!r}; expected .pbx (path or URL), .npy, .npz, or .h5ad.")
 
 

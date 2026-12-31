@@ -134,19 +134,20 @@ def load(metrics_path=None, receipt_path=None):
     for key in ("atlas_1M_20cls_rare", "atlas_10M_20cls_rare"):
         s = mega[key]
         add("l4", s["n"], s["d"], s["k_pred"], s["wall_s"], s["host_rss_mib"] / 1024.0, s["vram_gib"], s["ari"], f"final_scorecard.json megascale.{key}")
-    small = score["v0270_l4_hard8gib"]
+    here = "v" + score["version"].replace(".", "")      # this release's blocks of the scorecard
+    small = score[f"{here}_l4_hard8gib"]
     for key in ("40M_x_50_null", "40M_x_50_3cls"):
         s = small[key]
-        add("l4", s["n"], s["d"], s["K"], s["wall_s"], s["vmhwm_gib"], s["vram_gib"], None, f"final_scorecard.json v0270_l4_hard8gib.{key}")
+        add("l4", s["n"], s["d"], s["K"], s["wall_s"], s["vmhwm_gib"], s["vram_gib"], None, f"final_scorecard.json {here}_l4_hard8gib.{key}")
     [(key, r)] = [(k, v) for k, v in small.items() if k.startswith("150M")]
     n150, d150, g150 = (int(v) for v in re.fullmatch(r"(\d+)M_x_(\d+)_(\d+)cls", key).groups())
     assert r["K"] == g150
     add("l4", n150 * 10 ** 6, d150, r["K"], r["wall_s"], r["vmhwm_gib"], r["vram_gib"], 1.0 if r["exact_ari1"] else None,
-        f"final_scorecard.json v0270_l4_hard8gib.{key}")
-    cpu = score["v0270_1M_x_32_cpu_4vcpu"]
+        f"final_scorecard.json {here}_l4_hard8gib.{key}")
+    cpu = score[f"{here}_1M_x_32_cpu_4vcpu"]
     for q, g in (("null", 1), ("rare20", 20)):
         assert cpu[f"1m_{q}_k"] == g
-        add("cpu", null["n"], null["d"], g, cpu[f"1m_{q}_s"], cpu["vmhwm_gb"], None, None, f"final_scorecard.json v0270_1M_x_32_cpu_4vcpu.1m_{q}")
+        add("cpu", null["n"], null["d"], g, cpu[f"1m_{q}_s"], cpu["vmhwm_gb"], None, None, f"final_scorecard.json {here}_1M_x_32_cpu_4vcpu.1m_{q}")
 
     stab = score["fig2_stability"]
     placed = {k: {"full": real[k]["ari"], "new": M.get(f"predict.{k}_80_20_test_ari", stab["placed_80_20"][k]["new"]),

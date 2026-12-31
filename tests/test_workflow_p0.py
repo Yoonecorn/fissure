@@ -645,3 +645,320 @@ def test_cells_are_placed_among_components_read_in_slabs(tmp_path, stored):
     tl.predict(query, reference, device="cpu")
     assert np.array_equal(query.obs["fissure"].to_numpy(), reference.obs["fissure"].to_numpy()[::7])
     assert adjusted_rand_score(truth[::7], query.obs["fissure"]) > 0.95
+
+
+def _three_types(seed, n):
+    """Raw counts of three types; the seed changes the cells, not the types."""
+    ad = pytest.importorskip("anndata")
+    rng = np.random.default_rng(seed)
+    rate = np.random.default_rng(99).gamma(0.6, 1.0, (3, 300))
+    label = np.repeat(np.arange(3), n // 3)
+    counts = rng.poisson(rate[label] / rate[label].sum(1, keepdims=True) * 3000 * rng.lognormal(0.0, 0.3, (len(label), 1)))
+    return ad.AnnData(X=sparse.csr_matrix(counts.astype(np.float32)), obs={"type": label.astype(str)}, var={"gene": [f"g{j}" for j in range(300)]})
+
+
+def test_the_command_line_places_cells_among_those_of_the_reference(tmp_path):
+    """Two files of raw counts: components of its own would give the query other axes than the reference has."""
+    from fissure.__main__ import main
+
+    reference, query = _three_types(0, 360), _three_types(6, 360)[::-1].copy()
+    query = query[query.obs["type"] != "0"].copy()
+    reference.write_h5ad(tmp_path / "reference.h5ad")
+    query.write_h5ad(tmp_path / "query.h5ad")
+    main([str(tmp_path / "query.h5ad"), "--predict-ref", str(tmp_path / "reference.h5ad"), "-o", str(tmp_path / "out.npy"), "--device", "cpu"])
+    tl.fissure(reference, device="cpu")
+    name = dict(zip(reference.obs["type"], reference.obs["fissure"].astype(int)))
+    np.testing.assert_array_equal(np.load(tmp_path / "out.npy"), [name[t] for t in query.obs["type"]])
+
+
+def test_components_that_the_query_made_itself_are_not_mixed_up_with_those_of_the_reference():
+    reference, query = _three_types(0, 360), _three_types(6, 360)[::-1].copy()
+    query = query[query.obs["type"] != "0"].copy()
+    tl.fissure(reference, device="cpu")
+    tl.fissure(query, device="cpu")
+    own = query.obsm["X_pca"].copy()
+    tl.predict(query, reference, device="cpu")
+    name = dict(zip(reference.obs["type"], reference.obs["fissure"]))
+    assert list(query.obs["fissure"]) == [name[t] for t in query.obs["type"]]
+    np.testing.assert_array_equal(query.obsm["X_pca"], own)
+
+
+@pytest.mark.parametrize("stored", ["csr", "csc", "dense"])
+def test_cells_that_stay_on_disk_are_placed_like_those_in_memory(tmp_path, stored):
+    ad = pytest.importorskip("anndata")
+    reference, query = _three_types(0, 360), _three_types(6, 6000)
+    tl.fissure(reference, device="cpu")
+    expected = tl.predict(query, reference, device="cpu", copy=True)
+    query.X = {"csr": query.X, "csc": query.X.tocsc(), "dense": query.X.toarray()}[stored]
+    query.write_h5ad(tmp_path / "query.h5ad")
+    for copy in (False, True):
+        held = ad.read_h5ad(tmp_path / "query.h5ad", backed="r")
+        placed = tl.predict(held, reference, device="cpu", copy=copy)
+        got = placed if copy else held
+        assert list(got.obs["fissure"]) == list(expected.obs["fissure"])
+        np.testing.assert_allclose(got.obsm["X_pca"], expected.obsm["X_pca"], rtol=1e-5, atol=1e-5)
+
+
+def _few_genes(kind, seed, n):
+    """Two groups of cells with few genes: measured values, or raw counts."""
+    ad = pytest.importorskip("anndata")
+    rng = np.random.default_rng(seed)
+    level = np.repeat([0, 1], n)[:, None]
+    if kind == "values":
+        return ad.AnnData(X=rng.normal(6.0 * level, 1.0, (2 * n, 8)).astype(np.float32))
+    rate = np.where(level == np.arange(20)[None, :] % 2, 9.0, 1.0)
+    return ad.AnnData(X=rng.poisson(rate).astype(np.float32))
+
+
+@pytest.mark.parametrize("core", ["native", "python"])
+@pytest.mark.parametrize("stored", ["csr", "csc", "dense"])
+@pytest.mark.parametrize("kind", ["values", "counts"])
+def test_few_genes_on_disk_are_placed_like_those_in_memory(tmp_path, monkeypatch, kind, stored, core):
+    """With at most 50 genes the table itself is clustered, and new cells are read from the file a few at a time."""
+    ad = pytest.importorskip("anndata")
+    if core == "python":
+        from fissure._core import Fissure as Python
+
+        monkeypatch.setattr(tl, "Fissure", Python)
+    reference, query = _few_genes(kind, 4, 200), _few_genes(kind, 5, 150)
+    tl.fissure(reference, use_rep="X" if kind == "values" else None, device="cpu")
+    assert reference.obs["fissure"].nunique() == 2
+    expected = tl.predict(query, reference, device="cpu", copy=True)
+    query.X = {"csr": sparse.csr_matrix, "csc": sparse.csc_matrix, "dense": np.asarray}[stored](query.X)
+    query.write_h5ad(tmp_path / "query.h5ad")
+    for copy in (False, True):
+        held = ad.read_h5ad(tmp_path / "query.h5ad", backed="r")
+        placed = tl.predict(held, reference, device="cpu", copy=copy)
+        got = placed if copy else held
+        assert list(got.obs["fissure"]) == list(expected.obs["fissure"])
+        np.testing.assert_allclose(got.obs["fissure_confidence"], expected.obs["fissure_confidence"], rtol=1e-6)
+
+
+def _stored(query, stored, path):
+    """The same cells in a file, open for reading."""
+    ad = pytest.importorskip("anndata")
+    query = query.copy()
+    query.X = {"csr": sparse.csr_matrix, "csc": sparse.csc_matrix, "dense": lambda x: x.toarray() if sparse.issparse(x) else np.asarray(x)}[stored](query.X)
+    query.write_h5ad(path)
+    return ad.read_h5ad(path, backed="r")
+
+
+@pytest.mark.parametrize("stored", ["csr", "csc", "dense"])
+@pytest.mark.parametrize("genes", ["few", "many"])
+def test_a_file_without_cells_gets_no_labels(tmp_path, genes, stored):
+    make = (lambda seed: _few_genes("counts", seed, 150)) if genes == "few" else (lambda seed: _three_types(seed, 300))
+    reference, query = make(0), make(1)[:0].copy()
+    tl.fissure(reference, device="cpu")
+    for copy in (False, True):
+        held = _stored(query, stored, tmp_path / f"query{copy}.h5ad")
+        placed = tl.predict(held, reference, device="cpu", copy=copy)
+        assert len((placed if copy else held).obs["fissure"]) == 0
+
+
+def _swapped(query):
+    """The same cells with every two neighbouring genes swapped, which exchanges the two groups for who ignores the names."""
+    order = np.arange(query.n_vars)
+    order[: len(order) // 2 * 2] = order[: len(order) // 2 * 2].reshape(-1, 2)[:, ::-1].ravel()
+    return query[:, order].copy()
+
+
+def _with_another_gene(query):
+    ad = pytest.importorskip("anndata")
+    wide = ad.AnnData(X=np.c_[np.full((query.n_obs, 1), 7.0, np.float32), np.asarray(query.X)])
+    wide.var_names = ["another", *query.var_names]
+    return wide
+
+
+@pytest.mark.parametrize("stored", ["memory", "csr", "csc", "dense"])
+@pytest.mark.parametrize("change", [_swapped, _with_another_gene])
+@pytest.mark.parametrize("source", ["pbx", "anndata"])
+def test_few_genes_are_matched_by_name(tmp_path, source, change, stored):
+    from test_pbx import write_synthetic_pbx
+
+    reference, query = _few_genes("counts", 4, 200), _few_genes("counts", 5, 150)
+    names = [f"g{j}" for j in range(20)]
+    reference.var_names = query.var_names = names
+    if source == "pbx":
+        write_synthetic_pbx(tmp_path / "reference.pbx", sparse.csr_matrix(reference.X), gene_names=names, gene_ids=names)
+        fitted = tl.fissure(tmp_path / "reference.pbx", device="cpu")
+    else:
+        fitted = tl.fissure(reference, device="cpu", copy=True)
+    group = np.asarray(fitted.obs["fissure"].astype(int))
+    assert group[0] != group[-1] and (group[:200] == group[0]).all() and (group[200:] == group[-1]).all()
+    truth = np.repeat([group[0], group[-1]], 150)
+    changed = change(query)
+    held = changed if stored == "memory" else _stored(changed, stored, tmp_path / "query.h5ad")
+    tl.predict(held, fitted, device="cpu")
+    np.testing.assert_array_equal(held.obs["fissure"].astype(int), truth)
+    none = changed[:0].copy()
+    none = none if stored == "memory" else _stored(none, stored, tmp_path / "none.h5ad")
+    tl.predict(none, fitted, device="cpu")
+    assert len(none.obs["fissure"]) == 0
+
+
+def _with_ids_of_its_own(query):
+    """Swapped genes under other ids; the names that the reference knows are in a column."""
+    other = _swapped(query)
+    other.var["gene_name"] = list(other.var_names)
+    other.var_names = [f"id{j}" for j in range(other.n_vars)]
+    return other
+
+
+def _without_the_last_gene(query):
+    """The remaining genes, swapped."""
+    return _swapped(query[:, :-1])
+
+
+@pytest.mark.parametrize("stored", ["memory", "csr", "csc", "dense"])
+@pytest.mark.parametrize("change", [_with_ids_of_its_own, _without_the_last_gene])
+def test_few_genes_of_a_pbx_reference_are_matched_as_between_pbx_files(tmp_path, change, stored):
+    from test_pbx import write_synthetic_pbx
+
+    reference, query = _few_genes("counts", 4, 200), _few_genes("counts", 5, 150)
+    names = [f"g{j}" for j in range(20)]
+    reference.var_names = query.var_names = names
+    write_synthetic_pbx(tmp_path / "reference.pbx", sparse.csr_matrix(reference.X), gene_names=names, gene_ids=names)
+    fitted = tl.fissure(tmp_path / "reference.pbx", device="cpu")
+    group = np.asarray(fitted.obs["fissure"].astype(int))
+    changed = change(query)
+    held = changed if stored == "memory" else _stored(changed, stored, tmp_path / "query.h5ad")
+    tl.predict(held, fitted, device="cpu")
+    np.testing.assert_array_equal(held.obs["fissure"].astype(int), np.repeat([group[0], group[-1]], 150))
+
+
+def _placed_by_the_command_line(folder, reference, query, *more):
+    from fissure.__main__ import main
+
+    query.write_h5ad(folder / "query.h5ad")
+    if not isinstance(reference, str):
+        reference.write_h5ad(folder / "reference.h5ad")
+        reference = str(folder / "reference.h5ad")
+    assert main([str(folder / "query.h5ad"), "--predict-ref", reference, "-o", str(folder / "out.npy"), "--device", "cpu", *more]) == 0
+    return np.load(folder / "out.npy")
+
+
+@pytest.mark.parametrize("case", ["fitted", "fitted on disk", "some of the fitted cells", "log values since", "other key", "own components before"])
+def test_the_command_line_takes_a_reference_that_was_fitted_and_saved(tmp_path, case):
+    """Such a file has components of its counts, and what it takes to place other cells among them."""
+    reference, query = _three_types(0, 360), _three_types(6, 360)[::-1].copy()
+    query = query[query.obs["type"] != "0"].copy()
+    more = ()
+    if case == "own components before":
+        reference.obsm["X_pca"] = np.random.default_rng(0).normal(size=(360, 50)).astype(np.float32)
+        tl.fissure(reference, use_rep="X", device="cpu")
+        more = ("--rep", "X_counts_pca")
+    elif case == "fitted on disk":  # the result holds the components, not the counts
+        reference = tl.fissure(_stored(reference, "csr", tmp_path / "counts.h5ad"), device="cpu", copy=True)
+        assert reference.X is None
+    else:
+        tl.fissure(reference, device="cpu", key_added="groups" if case == "other key" else "fissure")
+    if case == "some of the fitted cells":
+        reference = reference[np.random.default_rng(1).permutation(360)[:300]].copy()
+    if case == "log values since":
+        reference.X = reference.X.log1p()
+    placed = _placed_by_the_command_line(tmp_path, reference, query, *more)
+    from fissure import Fissure
+
+    rep = "X_counts_pca" if more else "X_pca"
+    name = dict(zip(reference.obs["type"], Fissure("cpu").fit(reference.obsm[rep]).labels_))
+    assert len(set(name.values())) == 3
+    np.testing.assert_array_equal(placed, [name[t] for t in query.obs["type"]])
+    assert len(_placed_by_the_command_line(tmp_path, reference, query[:0].copy(), *more)) == 0
+
+
+def test_the_command_line_leaves_components_alone_that_replaced_the_fitted_ones(tmp_path):
+    """Both files got new components together after the reference was fitted: those are comparable, the old ones are gone."""
+    reference, query = _three_types(0, 360), _three_types(6, 360)[::-1].copy()
+    tl.fissure(reference, device="cpu")
+    centres = np.random.default_rng(2).normal(size=(3, 50)) * 10.0
+    for table, seed in ((reference, 3), (query, 4)):
+        noise = np.random.default_rng(seed).normal(size=(table.n_obs, 50))
+        table.obsm["X_pca"] = (centres[table.obs["type"].astype(int)] + noise).astype(np.float32)
+    query.X = query.X[:, ::-1].tocsr()  # placed by its counts, no cell would be right
+    placed = _placed_by_the_command_line(tmp_path, reference, query)
+    from fissure import Fissure
+
+    name = dict(zip(reference.obs["type"], Fissure("cpu").fit(reference.obsm["X_pca"]).labels_))
+    np.testing.assert_array_equal(placed, [name[t] for t in query.obs["type"]])
+
+
+@pytest.mark.parametrize("change", [_swapped, _with_another_gene])
+@pytest.mark.parametrize("source", ["pbx", "counts", "fitted", "values"])
+def test_the_command_line_matches_few_genes_by_name(tmp_path, source, change):
+    from fissure import Fissure
+    from test_pbx import write_synthetic_pbx
+
+    kind = "values" if source == "values" else "counts"
+    reference, query = _few_genes(kind, 4, 200), _few_genes(kind, 5, 150)
+    names = [f"g{j}" for j in range(reference.n_vars)]
+    if kind == "values":  # so that the order of the genes matters
+        for table in (reference, query):
+            table.X[:, ::2] = table.X[::-1, ::2]
+    reference.var_names = query.var_names = names
+    group = Fissure("cpu").fit(reference.X).labels_
+    if source == "pbx":
+        write_synthetic_pbx(tmp_path / "reference.pbx", sparse.csr_matrix(reference.X), gene_names=names, gene_ids=names)
+        reference = str(tmp_path / "reference.pbx")
+    elif source == "fitted":
+        tl.fissure(reference, device="cpu")
+    placed = _placed_by_the_command_line(tmp_path, reference, change(query))
+    np.testing.assert_array_equal(placed, np.repeat([group[0], group[-1]], 150))
+
+
+def test_the_command_line_names_missing_genes(tmp_path):
+    reference, query = _few_genes("values", 4, 200), _few_genes("values", 5, 150)
+    reference.var_names = query.var_names = [f"g{j}" for j in range(8)]
+    with pytest.raises(ValueError, match="lacks 1 of the 8 genes"):
+        _placed_by_the_command_line(tmp_path, reference, query[:, 1:].copy())
+    query.var_names = [str(j) for j in range(8)]  # no names: the order is all there is
+    assert len(set(_placed_by_the_command_line(tmp_path, reference, query))) == 2
+
+
+def test_the_command_line_matches_few_genes_of_a_pbx_query_by_name(tmp_path):
+    from fissure import Fissure
+    from fissure.__main__ import main
+    from test_pbx import write_synthetic_pbx
+
+    reference, query = _few_genes("counts", 4, 200), _few_genes("counts", 5, 150)
+    reference.var_names = query.var_names = [f"g{j}" for j in range(20)]
+    group = Fissure("cpu").fit(reference.X).labels_
+    query, names = _swapped(query), [str(g) for g in _swapped(query).var_names]
+    write_synthetic_pbx(tmp_path / "query.pbx", sparse.csr_matrix(query.X), gene_names=names, gene_ids=names)
+    reference.write_h5ad(tmp_path / "reference.h5ad")
+    main([str(tmp_path / "query.pbx"), "--predict-ref", str(tmp_path / "reference.h5ad"), "-o", str(tmp_path / "out.npy"), "--device", "cpu"])
+    np.testing.assert_array_equal(np.load(tmp_path / "out.npy"), np.repeat([group[0], group[-1]], 150))
+
+
+def test_components_of_new_cells_are_stored_under_their_name(tmp_path):
+    """A model that was fitted on a .pbx file with many genes, rather than the AnnData that holds it."""
+    from fissure import Fissure
+    from test_pbx import write_synthetic_pbx
+
+    reference, query = _three_types(0, 360), _three_types(6, 360)
+    names = [f"g{j}" for j in range(300)]
+    query.var_names = names
+    write_synthetic_pbx(tmp_path / "reference.pbx", reference.X, gene_names=names, gene_ids=names)
+    model = Fissure("cpu").fit(tmp_path / "reference.pbx")
+    tl.predict(query, model, device="cpu")
+    assert "X_pca" in query.obsm and "X" not in query.obsm
+    name = dict(zip(reference.obs["type"], model.labels_))
+    np.testing.assert_array_equal(query.obs["fissure"].astype(int), [name[t] for t in query.obs["type"]])
+
+
+def test_a_dense_table_on_disk_is_read_a_few_rows_at_a_time(tmp_path):
+    from fissure._pbx import rows_of
+
+    table = _stored(_few_genes("values", 4, 50), "dense", tmp_path / "table.h5ad").X
+    assert rows_of(table) is table
+
+    class Old:  # how anndata 0.10 tells the way a sparse table is stored
+        shape, dtype = (3, 2), np.dtype(np.float32)
+
+        def __init__(self, stored):
+            self.format_str = stored
+
+        def __getitem__(self, rows):
+            return sparse.csc_matrix(np.ones((3, 2), np.float32))[rows]
+
+    old = Old("csr")
+    assert rows_of(old) is old and sparse.issparse(rows_of(Old("csc")))
