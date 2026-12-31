@@ -1,5 +1,7 @@
 # FISSURE
 
+> Part of [Panbiota](https://github.com/openevidence/panbiota) — OpenEvidence's open-source suite of zero-tuning computational biology methods (`pip install panbiota`).
+
 **Zero-tuning, GPU-accelerated hierarchical clustering with calibrated null rejection.**
 
 [![PyPI](https://img.shields.io/pypi/v/fissure-cluster.svg)](https://pypi.org/project/fissure-cluster/)
